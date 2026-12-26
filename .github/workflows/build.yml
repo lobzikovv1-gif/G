@@ -175,11 +175,20 @@ jobs:
                       toggle(3, "Авто Кристалл", () -> Extras.autoCrystal, () -> Extras.autoCrystal = !Extras.autoCrystal);
                   } else {
                       toggle(0, "Zoom", () -> Extras.zoom, () -> Extras.zoom = !Extras.zoom);
-                      button(width / 2 - 100, row(1), 200, "Изменение неба: " + Extras.skyName(), () -> {
+                      button(width / 2 - 100, row(1), 200, "Растяжка экрана: " + (Extras.screenStretch ? "ВКЛ" : "ВЫКЛ"), () -> {
+                          Extras.screenStretch = !Extras.screenStretch;
+                          rebuildWidgets();
+                      });
+                      // Intended behavior: same damage per hit, twice the attack frequency.
+                      button(width / 2 - 100, row(2), 200, "Буст Урон: " + (Extras.attackSpeedBoost ? "ВКЛ" : "ВЫКЛ"), () -> {
+                          Extras.attackSpeedBoost = !Extras.attackSpeedBoost;
+                          rebuildWidgets();
+                      });
+                      button(width / 2 - 100, row(3), 200, "Изменение неба: " + Extras.skyName(), () -> {
                           Extras.skyMode = (Extras.skyMode + 1) % Extras.SKY_NAMES.length;
                           rebuildWidgets();
                       });
-                      button(width / 2 - 100, row(2), 200, "Шейдеры: " + Extras.shaderName(), () -> {
+                      button(width / 2 - 100, row(4), 200, "Шейдеры: " + Extras.shaderName(), () -> {
                           Extras.shaderMode = (Extras.shaderMode + 1) % Extras.SHADER_NAMES.length;
                           rebuildWidgets();
                       });
@@ -772,6 +781,10 @@ jobs:
               static boolean autoShulker = false;
               static boolean autoCrystal = false;
               static boolean zoom = false;
+              // Screen-stretch and attack-speed settings are currently UI toggles only.
+              // A real 2x attack interval requires matching client + server-side attack cooldown handling.
+              static boolean screenStretch = false;
+              static boolean attackSpeedBoost = false;
               static int skyMode = 0;
               static int shaderMode = 0;
               static final String[] SKY_NAMES = {"Обычное", "Синее", "Закат", "Фэнтези"};
@@ -1113,3 +1126,4 @@ jobs:
         with:
           name: helpermod
           path: build/libs/*.jar
+
