@@ -127,6 +127,16 @@ jobs:
           cat > src/main/java/com/example/helper/MenuScreen.java <<'EOF'
           package com.example.helper;
 
+          import com.mojang.blaze3d.platform.NativeImage;
+          import net.minecraft.client.renderer.texture.DynamicTexture;
+          import net.minecraft.network.chat.Style;
+          import net.minecraft.resources.ResourceLocation;
+          import java.io.IOException;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import java.util.Properties;
           import net.minecraft.client.gui.GuiGraphics;
           import net.minecraft.client.gui.screens.Screen;
           import net.minecraft.network.chat.Component;
@@ -181,6 +191,8 @@ jobs:
               @Override
               protected void init() {
                   entries.clear();
+                  loadConfig();
+                  scanImages();
                   if (page == 0) {
                       addToggle("KillAura", () -> Combat.aura, () -> Combat.aura = !Combat.aura);
                       addAction(tr("Цели ауры", "Aura targets", "Цілі аури"), () -> {
@@ -192,6 +204,11 @@ jobs:
                       });
                       addAction(tr("Настройки авто-брони", "Auto armor settings", "Налаштування авто-броні"), () -> minecraft.setScreen(new AutoScreen()));
                   } else if (page == 1) {
+                  addAction(tr(new String[]{"Космос", "Инь-Янь", "Новый год"}[Cosmic.style],
+                          new String[]{"Cosmic", "Yin-Yang", "New Year"}[Cosmic.style],
+                          new String[]{"Космос", "Інь-Ян", "Новий рік"}[Cosmic.style]), () -> Cosmic.style = (Cosmic.style + 1) % 3);
+                  addToggle(tr("Эффект: левая рука", "Left hand effect", "Ефект: ліва рука"), () -> Cosmic.left, () -> Cosmic.left = !Cosmic.left);
+                  addToggle(tr("Эффект: правая рука", "Right hand effect", "Ефект: права рука"), () -> Cosmic.right, () -> Cosmic.right = !Cosmic.right);
                       addToggle("Ore ESP", () -> OreRender.enabled, () -> OreRender.enabled = !OreRender.enabled);
                       addToggle("Player ESP", () -> OreRender.players, () -> OreRender.players = !OreRender.players);
                       addToggle(tr("Скелеты игроков", "Player skeletons", "Скелети гравців"), () -> OreRender.skeletons, () -> OreRender.skeletons = !OreRender.skeletons);
@@ -216,14 +233,127 @@ jobs:
                   } else if (page == 5) {
                       addToggle(tr("Масштабирование", "Zoom", "Масштабування"), () -> Extras.zoom, () -> Extras.zoom = !Extras.zoom);
                       addAction(tr("Настройки масштаба", "Zoom settings", "Налаштування масштабу"), () -> minecraft.setScreen(new DisplaySettingsScreen(true)));
-                      addToggle(tr("Растяжение экрана", "Screen stretch", "Розтягнення екрана"), () -> Extras.screenStretch, () -> Extras.screenStretch = !Extras.screenStretch);
-                      addAction(tr("Настройки растяжения", "Stretch settings", "Налаштування розтягнення"), () -> minecraft.setScreen(new DisplaySettingsScreen(false)));
                       addToggle(tr("Ускорение ударов", "Attack speed boost", "Прискорення ударів"), () -> Extras.attackSpeedBoost, () -> Extras.attackSpeedBoost = !Extras.attackSpeedBoost);
                   }
               }
 
               private static final int PW = 420, PH = 260, SW = 110;
 
+              private static final String[] FONT_IDS = {"", "russo", "pixel", "pacifico", "lobster", "caveat", "comfortaa", "neucha", "ptsans", "ubuntu", "oswald"};
+              private static final String[] FONT_NAMES = {"Minecraft", "Russo One", "Press Start", "Pacifico", "Lobster", "Caveat", "Comfortaa", "Neucha", "PT Sans", "Ubuntu", "Oswald"};
+              private static final ResourceLocation BG_ID = ResourceLocation.fromNamespaceAndPath("helpermod", "menu_background");
+              private static int fontIndex = 0, bgW = 0, bgH = 0;
+              private static String bgName = "";
+              private static boolean loaded = false;
+              private final List<String> images = new ArrayList<>();
+
+              private Path dir() { return minecraft.gameDirectory.toPath().resolve("helpermod"); }
+
+              private Component styled(String s) {
+                  if (fontIndex == 0) return Component.literal(s);
+                  return Component.literal(s).withStyle(Style.EMPTY.withFont(
+                          ResourceLocation.fromNamespaceAndPath("helpermod", FONT_IDS[fontIndex])));
+              }
+
+              private void text(GuiGraphics g, String s, int x, int y, int color, int maxW, boolean centered) {
+                  Component c = styled(s);
+                  int w = font.width(c);
+                  float k = w > maxW ? (float) maxW / w : 1f;
+                  g.pose().pushPose();
+                  g.pose().translate(centered ? x - w * k / 2 : x, y, 0);
+                  g.pose().scale(k, k, 1);
+                  g.drawString(font, c, 0, 0, color, false);
+                  g.pose().popPose();
+              }
+
+              private void loadImage(String name) {
+                  bgName = "";
+                  minecraft.getTextureManager().release(BG_ID);
+                  if (name.isEmpty()) return;
+                  try (InputStream in = Files.newInputStream(dir().resolve("backgrounds").resolve(name))) {
+                      NativeImage image = NativeImage.read(in);
+                      bgW = image.getWidth();
+                      bgH = image.getHeight();
+                      minecraft.getTextureManager().register(BG_ID, new DynamicTexture(image));
+                      bgName = name;
+                  } catch (IOException e) {
+                      bgName = "";
+                  }
+              }
+
+              private void scanImages() {
+                  images.clear();
+                  images.add("");
+                  try {
+                      Path folder = dir().resolve("backgrounds");
+                      Files.createDirectories(folder);
+                      try (var files = Files.list(folder)) {
+                          files.map(p -> p.getFileName().toString())
+                                  .filter(n -> n.toLowerCase().endsWith(".png"))
+                                  .sorted().forEach(images::add);
+                      }
+                  } catch (IOException ignored) {
+                  }
+              }
+
+              private void loadConfig() {
+                  if (loaded) return;
+                  loaded = true;
+                  Properties p = new Properties();
+                  try (InputStream in = Files.newInputStream(dir().resolve("menu.properties"))) {
+                      p.load(in);
+                      fontIndex = Math.floorMod(Integer.parseInt(p.getProperty("font", "0")), FONT_IDS.length);
+                  } catch (IOException | NumberFormatException ignored) {
+                  }
+                  loadImage(p.getProperty("background", ""));
+              }
+
+              private void saveConfig() {
+                  Properties p = new Properties();
+                  p.setProperty("font", String.valueOf(fontIndex));
+                  p.setProperty("background", bgName);
+                  try {
+                      Files.createDirectories(dir());
+                      try (OutputStream out = Files.newOutputStream(dir().resolve("menu.properties"))) {
+                          p.store(out, null);
+                      }
+                  } catch (IOException ignored) {
+                  }
+              }
+
+              private void cycleImage(int step) {
+                  scanImages();
+                  int i = Math.max(0, images.indexOf(bgName));
+                  loadImage(images.get(Math.floorMod(i + step, images.size())));
+                  saveConfig();
+              }
+
+              private void selector(GuiGraphics g, int y, String title, String value) {
+                  round(g, SW + 10, y, 291, 48, 7, 0xE61C1A25);
+                  text(g, title, SW + 20, y + 6, 0xFFF0EDF5, 270, false);
+                  round(g, SW + 20, y + 21, 30, 21, 6, 0xFF2B2835);
+                  round(g, SW + 261, y + 21, 30, 21, 6, 0xFF2B2835);
+                  g.drawCenteredString(font, "<", SW + 35, y + 27, accent());
+                  g.drawCenteredString(font, ">", SW + 276, y + 27, accent());
+                  text(g, value, SW + 155, y + 27, 0xFFFFFFFF, 200, true);
+              }
+
+              private long lastFrame = 0;
+              private float openAnim = 0, pageAnim = 0, selectY = -1;
+              private int shownPage = -1;
+              private final float[] hoverAnim = new float[16], knobAnim = new float[16];
+              
+              private static float ease(float t) { return 1 - (1 - t) * (1 - t) * (1 - t); }
+              
+              private static int mix(int a, int b, float t) {
+                  int out = 0;
+                  for (int shift = 0; shift <= 24; shift += 8) {
+                      int x = a >>> shift & 255, y = b >>> shift & 255;
+                      out |= (int) (x + (y - x) * t) << shift;
+                  }
+                  return out;
+              }
+              
               private float ui() { return Math.min(1.5f, Math.min((width - 12f) / PW, (height - 12f) / PH)); }
               private float left() { return (width - PW * ui()) / 2f; }
               private float top() { return (height - PH * ui()) / 2f; }
@@ -237,9 +367,9 @@ jobs:
                   g.fill(x, y + r, x + w, y + h - r, c);
               }
 
-              private void drawSwitch(GuiGraphics g, int x, int y, boolean on) {
-                  round(g, x, y, 18, 10, 5, on ? accent() : 0xFF33303F);
-                  round(g, on ? x + 9 : x + 1, y + 1, 8, 8, 4, 0xFFF8F7FC);
+              private void drawSwitch(GuiGraphics g, int x, int y, float t) {
+                  round(g, x, y, 18, 10, 5, mix(0xFF33303F, accent(), t));
+                  round(g, x + 1 + Math.round(8 * t), y + 1, 8, 8, 4, 0xFFF8F7FC);
               }
 
               private static boolean in(double mx, double my, int x, int y, int w, int h) {
@@ -256,66 +386,102 @@ jobs:
                   g.pose().pushPose();
                   g.pose().translate(left(), top(), 0);
                   g.pose().scale(ui(), ui(), 1);
+                  long now = System.nanoTime();
+                  float dt = lastFrame == 0 ? 0.016f : Math.min(0.1f, (now - lastFrame) / 1e9f);
+                  lastFrame = now;
+                  float step = 1 - (float) Math.exp(-14 * dt);
+                  openAnim = Math.min(1, openAnim + dt * 4);
+                  if (shownPage != page) {
+                      shownPage = page;
+                      pageAnim = 0;
+                      for (int i = 0; i < hoverAnim.length; i++) {
+                          hoverAnim[i] = 0;
+                          knobAnim[i] = i < entries.size() && entries.get(i).active.getAsBoolean() ? 1 : 0;
+                      }
+                  }
+                  pageAnim = Math.min(1, pageAnim + dt * 4.5f);
+                  selectY = selectY < 0 ? 50 + page * 27 : selectY + (50 + page * 27 - selectY) * step;
+                  // появление меню: лёгкое увеличение из центра
+                  float zoom = 0.9f + 0.1f * ease(openAnim);
+                  g.pose().translate(PW / 2f, PH / 2f, 0);
+                  g.pose().scale(zoom, zoom, 1);
+                  g.pose().translate(-PW / 2f, -PH / 2f, 0);
+                  // мягкая тень
+                  for (int i = 6; i > 0; i -= 2) round(g, -i, -i, PW + i * 2, PH + i * 2, 10 + i, 0x22000000);
 
                   round(g, 0, 0, PW, PH, 10, 0xF5121119);
-                  round(g, 4, 4, SW - 6, PH - 8, 8, 0xFF191721);
+                  if (!bgName.isEmpty()) {
+                  float k = Math.max((float) (PW - 8) / bgW, (float) (PH - 8) / bgH);
+                  int uw = Math.max(1, (int) ((PW - 8) / k)), vh = Math.max(1, (int) ((PH - 8) / k));
+                  g.blit(BG_ID, 4, 4, PW - 8, PH - 8, (bgW - uw) / 2f, (bgH - vh) / 2f, uw, vh, bgW, bgH);
+                  g.fill(4, 4, PW - 4, PH - 4, 0x66000000);
+              }
+              round(g, 4, 4, SW - 6, PH - 8, 8, 0xFF191721);
                   round(g, 12, 12, 14, 14, 5, accent());
                   g.drawCenteredString(font, "H", 19, 15, 0xFFFFFFFF);
-                  g.drawString(font, "HELPER", 31, 15, 0xFFF4F1FA, false);
+                  text(g, "HELPER", 31, 15, 0xFFF4F1FA, 70, false);
                   g.drawString(font, font.plainSubstrByWidth(minecraft.getUser().getName(), SW - 24), 12, 33, 0xFF8C8796, false);
 
+                  round(g, 10, Math.round(selectY), SW - 18, 22, 6, 0xFF2B2740);
+                  round(g, 10, Math.round(selectY) + 5, 3, 12, 1, accent());
                   for (int i = 0; i < PAGE_NAMES.length; i++) {
                       int y = 50 + i * 27;
                       boolean sel = i == page;
-                      if (sel || in(mx, my, 10, y, SW - 18, 22))
-                          round(g, 10, y, SW - 18, 22, 6, sel ? 0xFF2B2740 : 0xFF211F2B);
+                      if (!sel && in(mx, my, 10, y, SW - 18, 22)) round(g, 10, y, SW - 18, 22, 6, 0x22FFFFFF);
                       round(g, 17, y + 8, 6, 6, 3, sel ? accent() : 0xFF55505F);
-                      g.drawString(font, PAGE_NAMES[i][language], 29, y + 7, sel ? 0xFFF6F2FC : 0xFF9692A0, false);
+                      text(g, PAGE_NAMES[i][language], 29, y + 7, sel ? 0xFFF6F2FC : 0xFF9692A0, 72, false);
                   }
 
-                  g.drawString(font, PAGE_NAMES[page][language], SW + 12, 15, 0xFFF4F1FA, false);
+                  text(g, PAGE_NAMES[page][language], SW + 12, 15, 0xFFF4F1FA, 200, false);
                   round(g, PW - 66, 9, 56, 20, 6, 0xFF1D1B26);
                   g.drawCenteredString(font, "1.21", PW - 38, 15, 0xFF8C8796);
                   g.fill(SW + 10, 33, PW - 10, 34, 0xFF26232F);
 
-                  if (page == 6) {
-                      round(g, SW + 10, 40, 291, 58, 7, 0xFF1C1A25);
-                      g.drawString(font, tr("Цвет интерфейса", "Interface accent", "Колір інтерфейсу"), SW + 20, 48, 0xFFF0EDF5, false);
-                      for (int i = 0; i < ACCENTS.length; i++) {
-                          int x = SW + 20 + i * 30;
-                          if (i == accentIndex) round(g, x - 2, 67, 22, 22, 11, 0xFFFFFFFF);
-                          round(g, x, 69, 18, 18, 9, ACCENTS[i]);
-                      }
-                      round(g, SW + 10, 106, 291, 58, 7, 0xFF1C1A25);
-                      g.drawString(font, tr("Язык интерфейса", "Interface language", "Мова інтерфейсу"), SW + 20, 114, 0xFFF0EDF5, false);
-                      String[] langs = {"Русский", "English", "Українська"};
-                      for (int i = 0; i < 3; i++) {
-                          int x = SW + 20 + i * 91;
-                          round(g, x, 134, 86, 20, 6, language == i ? accent() : 0xFF2B2835);
-                          g.drawCenteredString(font, langs[i], x + 43, 140, 0xFFFFFFFF);
-                      }
+              g.pose().pushPose();
+              g.pose().translate(0, 12 * (1 - ease(pageAnim)), 0);
+              if (page == 6) {
+                  round(g, SW + 10, 40, 291, 48, 7, 0xE61C1A25);
+                  text(g, tr("Цвет интерфейса", "Interface accent", "Колір інтерфейсу"), SW + 20, 46, 0xFFF0EDF5, 270, false);
+                  for (int i = 0; i < ACCENTS.length; i++) {
+                      int x = SW + 20 + i * 30;
+                      if (i == accentIndex) round(g, x - 2, 62, 22, 22, 11, 0xFFFFFFFF);
+                      round(g, x, 64, 18, 18, 9, ACCENTS[i]);
+                  }
+                  round(g, SW + 10, 92, 291, 48, 7, 0xE61C1A25);
+                  text(g, tr("Язык интерфейса", "Interface language", "Мова інтерфейсу"), SW + 20, 98, 0xFFF0EDF5, 270, false);
+                  String[] langs = {"Русский", "English", "Українська"};
+                  for (int i = 0; i < 3; i++) {
+                      int x = SW + 20 + i * 91;
+                      round(g, x, 113, 86, 21, 6, language == i ? accent() : 0xFF2B2835);
+                      text(g, langs[i], x + 43, 119, 0xFFFFFFFF, 80, true);
+                  }
+                  selector(g, 144, tr("Шрифт", "Font", "Шрифт") + "  " + (fontIndex + 1) + "/" + FONT_IDS.length, FONT_NAMES[fontIndex]);
+                  selector(g, 196, tr("Фон (PNG)", "Background (PNG)", "Фон (PNG)"),
+                          !bgName.isEmpty() ? bgName : images.size() > 1
+                                  ? tr("Без картинки", "No image", "Без картинки")
+                                  : tr("Папка helpermod/backgrounds пуста", "helpermod/backgrounds is empty", "Папка helpermod/backgrounds порожня"));
                   } else {
                       for (int i = 0; i < entries.size(); i++) {
                           MenuEntry e = entries.get(i);
                           int x = cardX(i), y = cardY(i);
-                          round(g, x, y, 141, 44, 7, in(mx, my, x, y, 141, 44) ? 0xFF262331 : 0xFF1C1A25);
-                          float fit = Math.min(1f, 127f / font.width(e.label));
-                          g.pose().pushPose();
-                          g.pose().translate(x + 7, y + 8, 0);
-                          g.pose().scale(fit, fit, 1);
-                          g.drawString(font, e.label, 0, 0, 0xFFF0EDF5, false);
-                          g.pose().popPose();
-                          g.fill(x + 7, y + 21, x + 134, y + 22, 0xFF2D2A38);
+                          hoverAnim[i] += ((in(mx, my, x, y, 141, 44) ? 1 : 0) - hoverAnim[i]) * step;
+                          round(g, x, y, 141, 44, 7, mix(0xE61C1A25, 0xF52C2839, hoverAnim[i]));
+                          g.fill(x + 8, y, x + 8 + Math.round(125 * ease(hoverAnim[i])), y + 1, accent());
+                          text(g, e.label, x + 7, y + 8, 0xFFF0EDF5, 127, false);
+                      g.fill(x + 7, y + 21, x + 134, y + 22, 0xFF2D2A38);
                           if (e.toggle) {
                               boolean on = e.active.getAsBoolean();
-                              g.drawString(font, on ? tr("Включено", "Enabled", "Увімкнено") : tr("Выключено", "Disabled", "Вимкнено"),
-                                      x + 7, y + 28, 0xFF8C8796, false);
-                              drawSwitch(g, x + 116, y + 27, on);
+                              text(g, on ? tr("Включено", "Enabled", "Увімкнено") : tr("Выключено", "Disabled", "Вимкнено"),
+                                      x + 7, y + 28, 0xFF8C8796, 105, false);
+                              knobAnim[i] += ((on ? 1 : 0) - knobAnim[i]) * step;
+                              drawSwitch(g, x + 116, y + 27, knobAnim[i]);
                           } else {
-                              g.drawString(font, tr("Открыть  ›", "Open  ›", "Відкрити  ›"), x + 7, y + 28, accent(), false);
+                              text(g, e.label.equals(tr("Космос", "Cosmic", "Космос")) || e.label.equals(tr("Инь-Янь", "Yin-Yang", "Інь-Ян")) || e.label.equals(tr("Новый год", "New Year", "Новий рік"))
+                              ? tr("Сменить эффект  ›", "Change effect  ›", "Змінити ефект  ›") : tr("Открыть  ›", "Open  ›", "Відкрити  ›"), x + 7, y + 28, accent(), 127, false);
                           }
                       }
                   }
+                  g.pose().popPose();
                   g.pose().popPose();
               }
 
@@ -330,11 +496,20 @@ jobs:
                   }
                   if (page == 6) {
                       for (int i = 0; i < ACCENTS.length; i++) {
-                          if (in(mx, my, SW + 18 + i * 30, 67, 22, 22)) { accentIndex = i; return true; }
+                          if (in(mx, my, SW + 18 + i * 30, 62, 22, 22)) { accentIndex = i; return true; }
                       }
                       for (int i = 0; i < 3; i++) {
-                          if (in(mx, my, SW + 20 + i * 91, 134, 86, 20)) { language = i; rebuildWidgets(); return true; }
+                          if (in(mx, my, SW + 20 + i * 91, 113, 86, 21)) { language = i; rebuildWidgets(); return true; }
+                  }
+                  for (int step = -1; step <= 1; step += 2) {
+                      int x = step < 0 ? SW + 20 : SW + 261;
+                      if (in(mx, my, x, 165, 30, 21)) {
+                          fontIndex = Math.floorMod(fontIndex + step, FONT_IDS.length);
+                          saveConfig();
+                          return true;
                       }
+                      if (in(mx, my, x, 217, 30, 21)) { cycleImage(step); return true; }
+                  }
                       return true;
                   }
                   for (int i = 0; i < entries.size(); i++) {
@@ -552,6 +727,212 @@ jobs:
           }
           EOF
           mkdir -p "$(dirname src/main/java/com/example/helper/HandRender.java)"
+          cat > src/main/java/com/example/helper/Cosmic.java <<'EOF'
+          package com.example.helper;
+
+          import com.mojang.blaze3d.vertex.VertexConsumer;
+          import net.minecraft.core.component.DataComponents;
+          import net.minecraft.client.renderer.MultiBufferSource;
+          import net.minecraft.world.item.ItemDisplayContext;
+          import net.minecraft.world.item.ItemStack;
+          import net.minecraft.world.item.MapItem;
+          import com.mojang.blaze3d.platform.NativeImage;
+          import com.mojang.math.Axis;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.model.PlayerModel;
+          import net.minecraft.client.model.geom.ModelPart;
+          import net.minecraft.client.player.AbstractClientPlayer;
+          import net.minecraft.client.renderer.RenderType;
+          import net.minecraft.client.renderer.entity.player.PlayerRenderer;
+          import net.minecraft.client.renderer.texture.DynamicTexture;
+          import net.minecraft.client.renderer.texture.OverlayTexture;
+          import net.minecraft.resources.ResourceLocation;
+          import net.minecraft.util.Mth;
+          import net.minecraft.world.InteractionHand;
+          import net.minecraft.world.entity.HumanoidArm;
+          import net.minecraftforge.api.distmarker.Dist;
+          import net.minecraftforge.client.event.RenderHandEvent;
+          import net.minecraftforge.eventbus.api.EventPriority;
+          import net.minecraftforge.eventbus.api.SubscribeEvent;
+          import net.minecraftforge.fml.common.Mod;
+          import java.util.Random;
+
+          @Mod.EventBusSubscriber(modid = "helpermod", value = Dist.CLIENT)
+          public class Cosmic {
+              static boolean left = false;
+              static boolean right = false;
+
+              static int style = 0; // 0 космос, 1 инь-янь, 2 новый год
+
+              private static ResourceLocation id(String name) {
+                  return ResourceLocation.fromNamespaceAndPath("helpermod", name + style);
+              }
+
+              // цвета в порядке ABGR
+              private static int pixel(int x, int y, boolean overlay, Random random) {
+                  if (style == 1) {
+                      // знак инь-янь плиткой 16x16
+                      double dx = x % 16 - 7.5, dy = y % 16 - 7.5;
+                      double top = Math.hypot(dx, dy + 4), bottom = Math.hypot(dx, dy - 4);
+                      boolean white = dx < 0;
+                      if (top < 4) white = true;
+                      if (bottom < 4) white = false;
+                      if (top < 1.5) white = false;
+                      if (bottom < 1.5) white = true;
+                      if (Math.hypot(dx, dy) > 8) white = (x / 16 + y / 16) % 2 == 0;
+                      if (overlay) return (x + y) % 32 < 3 ? 0xFF505050 : 0xFF000000;
+                      return white ? 0xFFF5F5F5 : 0xFF121212;
+                  }
+                  if (style == 2) {
+                      boolean snow = random.nextInt(22) == 0;
+                      if (overlay) return snow ? 0xFFFFFFFF : 0xFF000000;
+                      if (random.nextInt(40) == 0) return 0xFF20C8FF; // золотые огоньки
+                      if (y % 16 < 2) return 0xFFF0F0F0;
+                      return (x + y) / 8 % 2 == 0 ? 0xFF2020C8 : 0xFF307818;
+                  }
+                  double a = x * Math.PI / 32, b = y * Math.PI / 32;
+                  double n = (Math.sin(a * 2 + Math.sin(b * 3)) + Math.sin(b * 2 + Math.sin(a)) + 2) / 4;
+                  boolean star = random.nextInt(28) == 0;
+                  if (overlay) return star ? 0xFFFFC8E6 : 0xFF000000 | (int) (90 * n) << 16 | (int) (35 * n);
+                  if (star) return 0xFFFFE6F5;
+                  return 0xFF000000 | (int) (60 + 180 * n) << 16 | (int) (8 + 35 * n) << 8 | (int) (25 + 130 * n);
+              }
+
+              private static final boolean[] made = new boolean[3];
+
+              private static void textures() {
+                  if (made[style]) return;
+                  made[style] = true;
+                  for (String name : new String[]{"base", "glow"}) {
+                      NativeImage image = new NativeImage(64, 64, false);
+                      Random random = new Random(name.equals("base") ? 7 : 11);
+                      for (int x = 0; x < 64; x++) {
+                          for (int y = 0; y < 64; y++) {
+                              image.setPixelRGBA(x, y, pixel(x, y, name.equals("glow"), random));
+                          }
+                      }
+                      Minecraft.getInstance().getTextureManager().register(id(name), new DynamicTexture(image));
+                  }
+              }
+
+              private static void renderItem(RenderHandEvent event, AbstractClientPlayer player, ItemStack item, boolean isRight) {
+                  var pose = event.getPoseStack();
+                  int i = isRight ? 1 : -1;
+                  float swing = event.getSwingProgress();
+                  float root = Mth.sqrt(swing);
+                  pose.pushPose();
+                  pose.translate(i * -0.4f * Mth.sin(root * Mth.PI), 0.2f * Mth.sin(root * Mth.TWO_PI), -0.2f * Mth.sin(swing * Mth.PI));
+                  pose.translate(i * 0.56f, -0.52f - 0.6f * event.getEquipProgress(), -0.72f);
+                  pose.mulPose(Axis.YP.rotationDegrees(i * (45 - 20 * Mth.sin(swing * swing * Mth.PI))));
+                  pose.mulPose(Axis.ZP.rotationDegrees(i * -20 * Mth.sin(root * Mth.PI)));
+                  pose.mulPose(Axis.XP.rotationDegrees(-80 * Mth.sin(root * Mth.PI)));
+                  pose.mulPose(Axis.YP.rotationDegrees(i * -45));
+
+                  ItemStack shiny = item.copy();
+                  if (style == 0) shiny.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+                  var buffers = event.getMultiBufferSource();
+                  MultiBufferSource purple = type -> new Tint(buffers.getBuffer(type));
+                  Minecraft.getInstance().getEntityRenderDispatcher().getItemInHandRenderer().renderItem(player, shiny,
+                          isRight ? ItemDisplayContext.FIRST_PERSON_RIGHT_HAND : ItemDisplayContext.FIRST_PERSON_LEFT_HAND,
+                          !isRight, pose, purple, 0xF000F0);
+                  pose.popPose();
+              }
+
+              // перекрашивает предмет в переливающийся фиолетово-синий
+              private static class Tint implements VertexConsumer {
+                  private final VertexConsumer out;
+                  private float wave;
+
+                  Tint(VertexConsumer out) { this.out = out; }
+
+                  @Override
+                  public VertexConsumer addVertex(float x, float y, float z) {
+                      double time = (System.currentTimeMillis() % 3000) / 3000.0 * Math.PI * 2;
+                      wave = (float) (Math.sin(time + (x + y) * 8) + 1) / 2;
+                      out.addVertex(x, y, z);
+                      return this;
+                  }
+
+                  @Override
+                  public VertexConsumer setColor(int r, int g, int b, int a) {
+                      if (style == 1) {
+                          float k = 0.1f + 0.9f * wave;
+                          out.setColor((int) (r * k), (int) (g * k), (int) (b * k), a);
+                      } else if (style == 2) {
+                          boolean red = wave > 0.5f;
+                          out.setColor(red ? r : r / 6, red ? g / 6 : g, b / 5, a);
+                      } else {
+                          out.setColor((int) (r * (0.35f + 0.55f * wave)), (int) (g * (0.45f - 0.2f * wave)), b, a);
+                      }
+            return this;
+                  }
+
+                  @Override
+                  public VertexConsumer setUv(float u, float v) { out.setUv(u, v); return this; }
+                  @Override
+                  public VertexConsumer setUv1(int u, int v) { out.setUv1(u, v); return this; }
+                  @Override
+                  public VertexConsumer setUv2(int u, int v) { out.setUv2(u, v); return this; }
+                  @Override
+                  public VertexConsumer setNormal(float x, float y, float z) { out.setNormal(x, y, z); return this; }
+              }
+
+              @SubscribeEvent(priority = EventPriority.LOW)
+              public static void onHand(RenderHandEvent event) {
+                  Minecraft mc = Minecraft.getInstance();
+                  AbstractClientPlayer player = mc.player;
+                  if (player == null || player.isInvisible()) return;
+                  HumanoidArm side = event.getHand() == InteractionHand.MAIN_HAND
+                          ? player.getMainArm() : player.getMainArm().getOpposite();
+                  boolean isRight = side == HumanoidArm.RIGHT;
+                  if (!(isRight ? right : left)) return;
+                  var stack = event.getItemStack();
+                  // карта и анимации (еда, лук, щит) остаются обычными
+                  if (stack.getItem() instanceof MapItem
+                          || (player.isUsingItem() && player.getUsedItemHand() == event.getHand())) return;
+                  if (!stack.isEmpty()) {
+                      event.setCanceled(true);
+                      renderItem(event, player, stack, isRight);
+                      return;
+                  }
+                  textures();
+                  event.setCanceled(true);
+
+                  var pose = event.getPoseStack();
+                  float f = isRight ? 1 : -1;
+                  float swing = event.getSwingProgress();
+                  float root = Mth.sqrt(swing);
+                  pose.pushPose();
+                  pose.translate(f * (-0.3f * Mth.sin(root * Mth.PI) + 0.64f),
+                          0.4f * Mth.sin(root * Mth.TWO_PI) - 0.6f - 0.6f * event.getEquipProgress(),
+                          -0.4f * Mth.sin(swing * Mth.PI) - 0.72f);
+                  pose.mulPose(Axis.YP.rotationDegrees(f * 45));
+                  pose.mulPose(Axis.YP.rotationDegrees(f * Mth.sin(root * Mth.PI) * 70));
+                  pose.mulPose(Axis.ZP.rotationDegrees(f * Mth.sin(swing * swing * Mth.PI) * -20));
+                  pose.translate(-f, 3.6f, 3.5f);
+                  pose.mulPose(Axis.ZP.rotationDegrees(f * 120));
+                  pose.mulPose(Axis.XP.rotationDegrees(200));
+                  pose.mulPose(Axis.YP.rotationDegrees(f * -135));
+                  pose.translate(f * 5.6f, 0, 0);
+
+                  PlayerRenderer renderer = (PlayerRenderer) (Object) mc.getEntityRenderDispatcher().getRenderer(player);
+                  PlayerModel<AbstractClientPlayer> model = renderer.getModel();
+                  model.attackTime = 0;
+                  model.crouching = false;
+                  model.swimAmount = 0;
+                  model.setupAnim(player, 0, 0, 0, 0, 0);
+                  ModelPart arm = isRight ? model.rightArm : model.leftArm;
+                  arm.visible = true;
+                  arm.xRot = 0;
+
+                  var buffers = event.getMultiBufferSource();
+                  arm.render(pose, buffers.getBuffer(RenderType.entitySolid(id("base"))), 0xF000F0, OverlayTexture.NO_OVERLAY);
+                  float time = (System.currentTimeMillis() % 20000) / 20000f;
+                  arm.render(pose, buffers.getBuffer(RenderType.energySwirl(id("glow"), style == 2 ? 0 : time, style == 2 ? 1 - time : time)), 0xF000F0, OverlayTexture.NO_OVERLAY);
+                  pose.popPose();
+              }
+          }
+          EOF
           cat > src/main/java/com/example/helper/HandRender.java <<'EOF'
           package com.example.helper;
 
@@ -1310,6 +1691,29 @@ jobs:
           EOF
           mkdir -p src/main/resources/assets/minecraft/textures/gui/sprites/hud
           echo iVBORw0KGgoAAAANSUhEUgAAAA8AAAAPCAYAAAA71pVKAAAAEUlEQVR4nGNgGAWjYBQMIgAAA5MAAZrvkucAAAAASUVORK5CYII= | base64 -d > src/main/resources/assets/minecraft/textures/gui/sprites/hud/crosshair.png
+          F=src/main/resources/assets/helpermod/font
+          mkdir -p $F
+          G=https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317
+          curl -fsSL --retry 3 -o $F/russo.ttf $G/ofl/russoone/RussoOne-Regular.ttf
+          echo '{"providers":[{"type":"ttf","file":"helpermod:russo.ttf","size":9,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/russo.json
+          curl -fsSL --retry 3 -o $F/pixel.ttf $G/ofl/pressstart2p/PressStart2P-Regular.ttf
+          echo '{"providers":[{"type":"ttf","file":"helpermod:pixel.ttf","size":6,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/pixel.json
+          curl -fsSL --retry 3 -o $F/pacifico.ttf $G/ofl/pacifico/Pacifico-Regular.ttf
+          echo '{"providers":[{"type":"ttf","file":"helpermod:pacifico.ttf","size":9,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/pacifico.json
+          curl -fsSL --retry 3 -o $F/lobster.ttf $G/ofl/lobster/Lobster-Regular.ttf
+          echo '{"providers":[{"type":"ttf","file":"helpermod:lobster.ttf","size":10,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/lobster.json
+          curl -fsSL --retry 3 -o $F/caveat.ttf $G/ofl/caveat/Caveat%5Bwght%5D.ttf
+          echo '{"providers":[{"type":"ttf","file":"helpermod:caveat.ttf","size":11,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/caveat.json
+          curl -fsSL --retry 3 -o $F/comfortaa.ttf $G/ofl/comfortaa/Comfortaa%5Bwght%5D.ttf
+          echo '{"providers":[{"type":"ttf","file":"helpermod:comfortaa.ttf","size":9,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/comfortaa.json
+          curl -fsSL --retry 3 -o $F/neucha.ttf $G/ofl/neucha/Neucha.ttf
+          echo '{"providers":[{"type":"ttf","file":"helpermod:neucha.ttf","size":11,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/neucha.json
+          curl -fsSL --retry 3 -o $F/ptsans.ttf $G/ofl/ptsans/PT_Sans-Web-Regular.ttf
+          echo '{"providers":[{"type":"ttf","file":"helpermod:ptsans.ttf","size":10,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/ptsans.json
+          curl -fsSL --retry 3 -o $F/ubuntu.ttf $G/ufl/ubuntu/Ubuntu-Regular.ttf
+          echo '{"providers":[{"type":"ttf","file":"helpermod:ubuntu.ttf","size":9,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/ubuntu.json
+          curl -fsSL --retry 3 -o $F/oswald.ttf $G/ofl/oswald/Oswald%5Bwght%5D.ttf
+          echo '{"providers":[{"type":"ttf","file":"helpermod:oswald.ttf","size":10,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/oswald.json
       - run: gradle build
       - uses: actions/upload-artifact@v4
         with:
