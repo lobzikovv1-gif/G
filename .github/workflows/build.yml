@@ -75,6 +75,9 @@ jobs:
           import net.minecraft.world.effect.MobEffects;
           import net.minecraft.world.inventory.ClickType;
           import net.minecraft.world.item.Items;
+          import net.minecraft.resources.ResourceLocation;
+          import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+          import net.minecraft.world.entity.ai.attributes.Attributes;
           import net.minecraftforge.api.distmarker.Dist;
           import net.minecraftforge.client.event.ScreenEvent;
           import net.minecraftforge.event.TickEvent;
@@ -124,100 +127,207 @@ jobs:
           cat > src/main/java/com/example/helper/MenuScreen.java <<'EOF'
           package com.example.helper;
 
+          import net.minecraft.client.gui.GuiGraphics;
           import net.minecraft.client.gui.components.Button;
           import net.minecraft.client.gui.screens.Screen;
           import net.minecraft.network.chat.Component;
           import net.minecraft.world.effect.MobEffects;
+          import java.util.ArrayList;
+          import java.util.List;
           import java.util.function.BooleanSupplier;
 
           public class MenuScreen extends Screen {
               private static int page = 0;
+              private final List<MenuEntry> entries = new ArrayList<>();
+
+              private static class MenuEntry {
+                  final String label;
+                  final BooleanSupplier active;
+                  final Runnable action;
+                  MenuEntry(String label, BooleanSupplier active, Runnable action) {
+                      this.label = label;
+                      this.active = active;
+                      this.action = action;
+                  }
+              }
 
               public MenuScreen() {
-                  super(Component.literal("Меню"));
+                  super(Component.literal("HelperMod"));
+              }
+
+              private void add(String label, BooleanSupplier active, Runnable action) {
+                  entries.add(new MenuEntry(label, active, action));
               }
 
               @Override
               protected void init() {
+                  entries.clear();
                   if (page == 0) {
-                      toggle(0, "Ночное зрение", () -> ClientEvents.nightVision, () -> {
+                      add("Ночное зрение", () -> ClientEvents.nightVision, () -> {
                           ClientEvents.nightVision = !ClientEvents.nightVision;
-                          if (!ClientEvents.nightVision) minecraft.player.removeEffect(MobEffects.NIGHT_VISION);
+                          if (!ClientEvents.nightVision && minecraft.player != null)
+                              minecraft.player.removeEffect(MobEffects.NIGHT_VISION);
                       });
-                      toggle(1, "Авто-тотем", () -> ClientEvents.autoTotem, () -> ClientEvents.autoTotem = !ClientEvents.autoTotem);
-                      toggle(2, "Подсветка руд", () -> OreRender.enabled, () -> OreRender.enabled = !OreRender.enabled);
-                      toggle(3, "Подсветка игроков", () -> OreRender.players, () -> OreRender.players = !OreRender.players);
+                      add("Авто-тотем", () -> ClientEvents.autoTotem, () -> ClientEvents.autoTotem = !ClientEvents.autoTotem);
+                      add("Подсветка руд", () -> OreRender.enabled, () -> OreRender.enabled = !OreRender.enabled);
+                      add("Подсветка игроков", () -> OreRender.players, () -> OreRender.players = !OreRender.players);
                   } else if (page == 1) {
-                      toggle(0, "Скелет игроков", () -> OreRender.skeletons, () -> OreRender.skeletons = !OreRender.skeletons);
-                      button(width / 2 - 100, row(1), 200, "Настройка рук", () -> minecraft.setScreen(new HandScreen()));
-                      button(width / 2 - 100, row(2), 200, "Прицел", () -> minecraft.setScreen(new CrosshairScreen()));
-                      toggle(3, "Auto Jump", () -> Extras.autoJump, () -> Extras.autoJump = !Extras.autoJump);
+                      add("Скелет игроков", () -> OreRender.skeletons, () -> OreRender.skeletons = !OreRender.skeletons);
+                      add("Настройка рук  ›", () -> false, () -> minecraft.setScreen(new HandScreen()));
+                      add("Прицел  ›", () -> false, () -> minecraft.setScreen(new CrosshairScreen()));
+                      add("Auto Jump", () -> Extras.autoJump, () -> Extras.autoJump = !Extras.autoJump);
+                      add("Inventory Move", () -> Extras.inventoryMove, () -> Extras.inventoryMove = !Extras.inventoryMove);
                   } else if (page == 2) {
-                      toggle(0, "Прочность", () -> Hud.durability, () -> Hud.durability = !Hud.durability);
-                      toggle(1, "No Fire", () -> Extras.noFire, () -> Extras.noFire = !Extras.noFire);
-                      toggle(2, "Авто-броня", () -> Extras.autoArmor, () -> Extras.autoArmor = !Extras.autoArmor);
-                      button(width / 2 - 100, row(3), 200, "Настройка брони", () -> minecraft.setScreen(new ArmorScreen()));
+                      add("Прочность", () -> Hud.durability, () -> Hud.durability = !Hud.durability);
+                      add("No Fire", () -> Extras.noFire, () -> Extras.noFire = !Extras.noFire);
+                      add("Авто-броня", () -> Extras.autoArmor, () -> Extras.autoArmor = !Extras.autoArmor);
+                      add("Настройка брони  ›", () -> false, () -> minecraft.setScreen(new ArmorScreen()));
                   } else if (page == 3) {
-                      button(width / 2 - 100, row(0), 200, "Настроить авто", () -> minecraft.setScreen(new AutoScreen()));
-                      button(width / 2 - 100, row(1), 200, "Цвет и толщина", () -> minecraft.setScreen(new ColorScreen()));
-                      toggle(2, "KillAura", () -> Combat.aura, () -> Combat.aura = !Combat.aura);
-                      button(width / 2 - 100, row(3), 200, "Цели KillAura: " + Combat.targetModeName(), () -> {
+                      add("Настроить авто  ›", () -> false, () -> minecraft.setScreen(new AutoScreen()));
+                      add("Цвет и толщина  ›", () -> false, () -> minecraft.setScreen(new ColorScreen()));
+                      add("KillAura", () -> Combat.aura, () -> Combat.aura = !Combat.aura);
+                      add("Цели KillAura: " + Combat.targetModeName(), () -> false, () -> {
                           Combat.targetMode = (Combat.targetMode + 1) % 3;
                           rebuildWidgets();
                       });
                   } else if (page == 4) {
-                      toggle(0, "Наведение головы", () -> Combat.aim, () -> Combat.aim = !Combat.aim);
-                      button(width / 2 - 100, row(1), 200, "Цели наведения: " + Combat.aimModeName(), () -> {
+                      add("Наведение головы", () -> Combat.aim, () -> Combat.aim = !Combat.aim);
+                      add("Цели наведения: " + Combat.aimModeName(), () -> false, () -> {
                           Combat.aimMode = (Combat.aimMode + 1) % 3;
                           rebuildWidgets();
                       });
-                      toggle(2, "Авто Шалкер", () -> Extras.autoShulker, () -> Extras.autoShulker = !Extras.autoShulker);
-                      toggle(3, "Авто Кристалл", () -> Extras.autoCrystal, () -> Extras.autoCrystal = !Extras.autoCrystal);
+                      add("Авто Шалкер", () -> Extras.autoShulker, () -> Extras.autoShulker = !Extras.autoShulker);
+                      add("Авто Кристалл", () -> Extras.autoCrystal, () -> Extras.autoCrystal = !Extras.autoCrystal);
                   } else {
-                      toggle(0, "Zoom", () -> Extras.zoom, () -> Extras.zoom = !Extras.zoom);
-                      button(width / 2 - 100, row(1), 200, "Растяжка экрана: " + (Extras.screenStretch ? "ВКЛ" : "ВЫКЛ"), () -> {
-                          Extras.screenStretch = !Extras.screenStretch;
-                          rebuildWidgets();
-                      });
-                      // Intended behavior: same damage per hit, twice the attack frequency.
-                      button(width / 2 - 100, row(2), 200, "Буст Урон: " + (Extras.attackSpeedBoost ? "ВКЛ" : "ВЫКЛ"), () -> {
-                          Extras.attackSpeedBoost = !Extras.attackSpeedBoost;
-                          rebuildWidgets();
-                      });
-                      button(width / 2 - 100, row(3), 200, "Изменение неба: " + Extras.skyName(), () -> {
-                          Extras.skyMode = (Extras.skyMode + 1) % Extras.SKY_NAMES.length;
-                          rebuildWidgets();
-                      });
-                      button(width / 2 - 100, row(4), 200, "Шейдеры: " + Extras.shaderName(), () -> {
-                          Extras.shaderMode = (Extras.shaderMode + 1) % Extras.SHADER_NAMES.length;
-                          rebuildWidgets();
-                      });
+                      add("Zoom", () -> Extras.zoom, () -> Extras.zoom = !Extras.zoom);
+                      add("Настроить Zoom  ›", () -> false, () -> minecraft.setScreen(new DisplaySettingsScreen(true)));
+                      add("Растяжка экрана", () -> Extras.screenStretch, () -> Extras.screenStretch = !Extras.screenStretch);
+                      add("Размер растяжки  ›", () -> false, () -> minecraft.setScreen(new DisplaySettingsScreen(false)));
+                      add("Буст Урон", () -> Extras.attackSpeedBoost, () -> Extras.attackSpeedBoost = !Extras.attackSpeedBoost);
                   }
-                  button(width / 2 - 100, row(4), 98, "Стр. " + (page + 1) + "/6 >", () -> {
+              }
+
+              @Override
+              public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+                  renderBackground(g);
+                  int panelW = Math.min(390, width - 24);
+                  int panelH = 300;
+                  int left = (width - panelW) / 2;
+                  int top = (height - panelH) / 2;
+                  g.fill(0, 0, width, height, 0x99050B18);
+                  g.fill(left - 2, top - 2, left + panelW + 2, top + panelH + 2, 0xFF526DFF);
+                  g.fill(left, top, left + panelW, top + panelH, 0xF0111B2E);
+                  g.fill(left, top, left + panelW, top + 4, 0xFF65D7FF);
+                  g.drawString(font, "HELPERMOD", left + 18, top + 16, 0xFFFFFFFF, false);
+                  g.drawString(font, "CLIENT  /  НАСТРОЙКИ", left + 18, top + 31, 0xFF8DA8C9, false);
+                  g.drawString(font, "РАЗДЕЛ " + (page + 1) + " / 6", left + panelW - 92, top + 22, 0xFF9FB8FF, false);
+
+                  int itemTop = top + 58;
+                  int itemH = 34;
+                  int gap = 7;
+                  for (int i = 0; i < entries.size(); i++) {
+                      MenuEntry e = entries.get(i);
+                      int y = itemTop + i * (itemH + gap);
+                      boolean hover = mouseX >= left + 16 && mouseX <= left + panelW - 16
+                              && mouseY >= y && mouseY <= y + itemH;
+                      int bg = hover ? 0xFF293B5D : 0xFF1B2942;
+                      g.fill(left + 16, y, left + panelW - 16, y + itemH, bg);
+                      g.fill(left + 16, y, left + 19, y + itemH, hover ? 0xFF6FE4FF : 0xFF526DFF);
+                      boolean toggle = e.label.indexOf("  ›") < 0
+                              && !e.label.startsWith("Цели ");
+                      String text = e.label;
+                      if (toggle) text += e.active.getAsBoolean() ? "   [ВКЛ]" : "   [ВЫКЛ]";
+                      int color = toggle && e.active.getAsBoolean() ? 0xFF73F0B0 : 0xFFE5EDFF;
+                      g.drawString(font, text, left + 29, y + 12, color, false);
+                      if (toggle) {
+                          int dot = e.active.getAsBoolean() ? 0xFF55E6A5 : 0xFF64748B;
+                          g.fill(left + panelW - 34, y + 13, left + panelW - 24, y + 23, dot);
+                      } else {
+                          g.drawString(font, "›", left + panelW - 31, y + 10, 0xFF78DFFF, false);
+                      }
+                  }
+
+                  int footerY = top + panelH - 43;
+                  g.fill(left + 16, footerY, left + panelW - 16, footerY + 1, 0xFF344765);
+                  g.drawCenteredString(font, "<  СТРАНИЦА " + (page + 1) + "  >", width / 2, footerY + 12, 0xFFB8CCFF);
+                  g.drawCenteredString(font, "ЛКМ — выбрать     ESC — закрыть", width / 2, top + panelH - 17, 0xFF8296B5);
+              }
+
+              @Override
+              public boolean mouseClicked(double mouseX, double mouseY, int button) {
+                  if (button != 0) return super.mouseClicked(mouseX, mouseY, button);
+                  int panelW = Math.min(390, width - 24);
+                  int left = (width - panelW) / 2;
+                  int top = (height - 300) / 2;
+                  int itemTop = top + 58;
+                  int itemH = 34;
+                  int gap = 7;
+                  for (int i = 0; i < entries.size(); i++) {
+                      int y = itemTop + i * (itemH + gap);
+                      if (mouseX >= left + 16 && mouseX <= left + panelW - 16
+                              && mouseY >= y && mouseY <= y + itemH) {
+                          entries.get(i).action.run();
+                          if (minecraft.screen == this) rebuildWidgets();
+                          return true;
+                      }
+                  }
+                  int footerY = top + 300 - 43;
+                  if (mouseY >= footerY && mouseY <= footerY + 28
+                          && mouseX >= left + 16 && mouseX <= left + panelW - 16) {
                       page = (page + 1) % 6;
                       rebuildWidgets();
-                  });
-                  button(width / 2 + 2, row(4), 98, "Закрыть", this::onClose);
-              }
-
-              private int row(int i) {
-                  return height / 2 - 60 + i * 24;
-              }
-
-              private void button(int x, int y, int w, String text, Runnable action) {
-                  addRenderableWidget(Button.builder(Component.literal(text), b -> action.run()).bounds(x, y, w, 20).build());
-              }
-
-              private void toggle(int i, String name, BooleanSupplier on, Runnable action) {
-                  button(width / 2 - 100, row(i), 200, name + ": " + (on.getAsBoolean() ? "ВКЛ" : "ВЫКЛ"), () -> {
-                      action.run();
-                      rebuildWidgets();
-                  });
+                      return true;
+                  }
+                  return super.mouseClicked(mouseX, mouseY, button);
               }
 
               @Override
               public boolean isPauseScreen() {
                   return false;
+              }
+          }
+
+          class DisplaySettingsScreen extends Screen {
+              private final boolean zoomSettings;
+              DisplaySettingsScreen(boolean zoomSettings) {
+                  super(Component.literal(zoomSettings ? "Настройка Zoom" : "Размер растяжки"));
+                  this.zoomSettings = zoomSettings;
+              }
+              @Override
+              protected void init() {
+                  int cx = width / 2 - 100;
+                  if (zoomSettings) {
+                      addRenderableWidget(Button.builder(Component.literal("Поле зрения Zoom: " + Extras.zoomFov), b -> {
+                          Extras.zoomFov = Extras.zoomFov <= 10 ? 110 : Extras.zoomFov - 10;
+                          rebuildWidgets();
+                      }).bounds(cx, height / 2 - 35, 200, 20).build());
+                      addRenderableWidget(Button.builder(Component.literal("Приблизить (+)"), b -> {
+                          Extras.zoomFov = Math.max(10, Extras.zoomFov - 5);
+                          rebuildWidgets();
+                      }).bounds(cx, height / 2 - 10, 98, 20).build());
+                      addRenderableWidget(Button.builder(Component.literal("Отдалить (-)"), b -> {
+                          Extras.zoomFov = Math.min(110, Extras.zoomFov + 5);
+                          rebuildWidgets();
+                      }).bounds(cx + 102, height / 2 - 10, 98, 20).build());
+                  } else {
+                      addRenderableWidget(Button.builder(Component.literal("Ширина: " + Extras.stretchWidth + "%"), b -> {
+                          Extras.stretchWidth = Extras.stretchWidth >= 200 ? 50 : Extras.stretchWidth + 10;
+                          rebuildWidgets();
+                      }).bounds(cx, height / 2 - 35, 200, 20).build());
+                      addRenderableWidget(Button.builder(Component.literal("Высота: " + Extras.stretchHeight + "%"), b -> {
+                          Extras.stretchHeight = Extras.stretchHeight >= 200 ? 50 : Extras.stretchHeight + 10;
+                          rebuildWidgets();
+                      }).bounds(cx, height / 2 - 10, 200, 20).build());
+                  }
+                  addRenderableWidget(Button.builder(Component.literal("Назад"), b -> minecraft.setScreen(new MenuScreen()))
+                      .bounds(cx, height / 2 + 25, 200, 20).build());
+              }
+              @Override
+              public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+                  renderBackground(g);
+                  super.render(g, mouseX, mouseY, partialTick);
+                  String note = zoomSettings ? "Меньше число = сильнее приближение" : "Настройки ширины и высоты (пока интерфейсные значения)";
+                  g.drawCenteredString(font, note, width / 2, height / 2 + 55, 0xFFFFFFFF);
               }
           }
           EOF
@@ -763,10 +873,14 @@ jobs:
           package com.example.helper;
 
           import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
           import net.minecraft.core.registries.BuiltInRegistries;
           import net.minecraft.world.inventory.ClickType;
           import net.minecraft.world.item.ItemStack;
           import net.minecraft.world.item.Items;
+          import net.minecraft.resources.ResourceLocation;
+          import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+          import net.minecraft.world.entity.ai.attributes.Attributes;
           import net.minecraftforge.api.distmarker.Dist;
           import net.minecraftforge.client.event.RenderBlockScreenEffectEvent;
           import net.minecraftforge.event.TickEvent;
@@ -778,20 +892,17 @@ jobs:
               static boolean noFire = false;
               static boolean autoArmor = false;
               static boolean autoJump = false;
+              static boolean inventoryMove = false;
               static boolean autoShulker = false;
               static boolean autoCrystal = false;
               static boolean zoom = false;
-              // Screen-stretch and attack-speed settings are currently UI toggles only.
-              // A real 2x attack interval requires matching client + server-side attack cooldown handling.
               static boolean screenStretch = false;
               static boolean attackSpeedBoost = false;
-              static int skyMode = 0;
-              static int shaderMode = 0;
-              static final String[] SKY_NAMES = {"Обычное", "Синее", "Закат", "Фэнтези"};
-              static final String[] SHADER_NAMES = {"Стандарт", "Мягкий свет", "Контраст"};
-              static String skyName() { return SKY_NAMES[skyMode]; }
-              static String shaderName() { return SHADER_NAMES[shaderMode]; }
+              static int zoomFov = 25;
+              static int stretchWidth = 100;
+              static int stretchHeight = 100;
               private static float savedFov = -1;
+              private static final ResourceLocation ATTACK_BOOST_ID = ResourceLocation.fromNamespaceAndPath("helpermod", "attack_speed_boost");
               static final String[] PARTS = {"helmet", "chestplate", "leggings", "boots"};
               static final String[] NAMES = {"Шлем", "Нагрудник", "Поножи", "Ботинки"};
               static final String[] MATS = {"netherite", "diamond", "iron", "chainmail", "golden", "leather"};
@@ -823,10 +934,25 @@ jobs:
                   var mc = Minecraft.getInstance();
                   var player = mc.player;
                   if (player == null) return;
+                  if (inventoryMove && mc.screen instanceof AbstractContainerScreen<?>) {
+                      player.input.forwardImpulse = (mc.options.keyUp.isDown() ? 1.0F : 0.0F)
+                              - (mc.options.keyDown.isDown() ? 1.0F : 0.0F);
+                      player.input.leftImpulse = (mc.options.keyLeft.isDown() ? 1.0F : 0.0F)
+                              - (mc.options.keyRight.isDown() ? 1.0F : 0.0F);
+                      player.input.jumping = mc.options.keyJump.isDown();
+                  }
+                  var attackSpeed = player.getAttribute(Attributes.ATTACK_SPEED);
+                  if (attackSpeed != null) {
+                      if (attackSpeedBoost && !attackSpeed.hasModifier(ATTACK_BOOST_ID)) {
+                          attackSpeed.addTransientModifier(new AttributeModifier(ATTACK_BOOST_ID, 4.0, AttributeModifier.Operation.ADD_VALUE));
+                      } else if (!attackSpeedBoost && attackSpeed.hasModifier(ATTACK_BOOST_ID)) {
+                          attackSpeed.removeModifier(ATTACK_BOOST_ID);
+                      }
+                  }
                   if (autoJump && player.onGround() && player.input != null && player.input.forwardImpulse > 0) player.jumpFromGround();
                   if (zoom) {
                       if (savedFov < 0) savedFov = mc.options.fov().get();
-                      mc.options.fov().set(25);
+                      mc.options.fov().set(zoomFov);
                   } else if (savedFov >= 0) {
                       mc.options.fov().set((int) savedFov);
                       savedFov = -1;
@@ -1126,4 +1252,3 @@ jobs:
         with:
           name: helpermod
           path: build/libs/*.jar
-
