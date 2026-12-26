@@ -127,6 +127,11 @@ jobs:
           cat > src/main/java/com/example/helper/MenuScreen.java <<'EOF'
           package com.example.helper;
 
+          import java.nio.ByteBuffer;
+          import java.nio.file.StandardCopyOption;
+          import org.lwjgl.stb.STBImage;
+          import org.lwjgl.system.MemoryStack;
+          import org.lwjgl.system.MemoryUtil;
           import com.mojang.blaze3d.platform.NativeImage;
           import net.minecraft.client.renderer.texture.DynamicTexture;
           import net.minecraft.network.chat.Style;
@@ -192,6 +197,7 @@ jobs:
               protected void init() {
                   entries.clear();
                   loadConfig();
+                  if (pending != null) { loadImage(pending); saveConfig(); pending = null; page = 6; }
                   scanImages();
                   if (page == 0) {
                       addToggle("KillAura", () -> Combat.aura, () -> Combat.aura = !Combat.aura);
@@ -244,6 +250,7 @@ jobs:
               private static final ResourceLocation BG_ID = ResourceLocation.fromNamespaceAndPath("helpermod", "menu_background");
               private static int fontIndex = 0, bgW = 0, bgH = 0;
               private static String bgName = "";
+              static String pending = null;
               private static boolean loaded = false;
               private final List<String> images = new ArrayList<>();
 
@@ -271,13 +278,37 @@ jobs:
                   minecraft.getTextureManager().release(BG_ID);
                   if (name.isEmpty()) return;
                   try (InputStream in = Files.newInputStream(dir().resolve("backgrounds").resolve(name))) {
-                      NativeImage image = NativeImage.read(in);
+                      NativeImage image = decode(in.readAllBytes());
                       bgW = image.getWidth();
                       bgH = image.getHeight();
                       minecraft.getTextureManager().register(BG_ID, new DynamicTexture(image));
                       bgName = name;
                   } catch (IOException e) {
                       bgName = "";
+                  }
+              }
+
+              // читает и PNG, и JPG, большие картинки уменьшает
+              private static NativeImage decode(byte[] bytes) throws IOException {
+                  ByteBuffer data = MemoryUtil.memAlloc(bytes.length);
+                  data.put(bytes).flip();
+                  try (MemoryStack stack = MemoryStack.stackPush()) {
+                      var w = stack.mallocInt(1);
+                      var h = stack.mallocInt(1);
+                      var channels = stack.mallocInt(1);
+                      ByteBuffer pixels = STBImage.stbi_load_from_memory(data, w, h, channels, 4);
+                      if (pixels == null) throw new IOException("bad image");
+                      int skip = Math.max(1, (Math.max(w.get(0), h.get(0)) + 1023) / 1024);
+                      NativeImage image = new NativeImage(w.get(0) / skip, h.get(0) / skip, false);
+                      for (int x = 0; x < image.getWidth(); x++) {
+                          for (int y = 0; y < image.getHeight(); y++) {
+                              image.setPixelRGBA(x, y, pixels.getInt((y * skip * w.get(0) + x * skip) * 4));
+                          }
+                      }
+                      STBImage.stbi_image_free(pixels);
+                      return image;
+                  } finally {
+                      MemoryUtil.memFree(data);
                   }
               }
 
@@ -289,7 +320,7 @@ jobs:
                       Files.createDirectories(folder);
                       try (var files = Files.list(folder)) {
                           files.map(p -> p.getFileName().toString())
-                                  .filter(n -> n.toLowerCase().endsWith(".png"))
+                                  .filter(n -> n.toLowerCase().matches(".*\\.(png|jpe?g)"))
                                   .sorted().forEach(images::add);
                       }
                   } catch (IOException ignored) {
@@ -456,10 +487,8 @@ jobs:
                       text(g, langs[i], x + 43, 119, 0xFFFFFFFF, 80, true);
                   }
                   selector(g, 144, tr("Шрифт", "Font", "Шрифт") + "  " + (fontIndex + 1) + "/" + FONT_IDS.length, FONT_NAMES[fontIndex]);
-                  selector(g, 196, tr("Фон (PNG)", "Background (PNG)", "Фон (PNG)"),
-                          !bgName.isEmpty() ? bgName : images.size() > 1
-                                  ? tr("Без картинки", "No image", "Без картинки")
-                                  : tr("Папка helpermod/backgrounds пуста", "helpermod/backgrounds is empty", "Папка helpermod/backgrounds порожня"));
+                  selector(g, 196, tr("Фон: нажми на название", "Background: tap the name", "Фон: натисни на назву"),
+                          !bgName.isEmpty() ? bgName : tr("Выбрать картинку...", "Choose image...", "Обрати картинку..."));
                   } else {
                       for (int i = 0; i < entries.size(); i++) {
                           MenuEntry e = entries.get(i);
@@ -501,6 +530,7 @@ jobs:
                       for (int i = 0; i < 3; i++) {
                           if (in(mx, my, SW + 20 + i * 91, 113, 86, 21)) { language = i; rebuildWidgets(); return true; }
                   }
+                  if (in(mx, my, SW + 55, 217, 200, 21)) { minecraft.setScreen(new PickScreen()); return true; }
                   for (int step = -1; step <= 1; step += 2) {
                       int x = step < 0 ? SW + 20 : SW + 261;
                       if (in(mx, my, x, 165, 30, 21)) {
@@ -520,6 +550,81 @@ jobs:
                       }
                   }
                   return super.mouseClicked(rawX, rawY, button);
+              }
+
+              @Override
+              public boolean isPauseScreen() { return false; }
+          }
+
+          class PickScreen extends Screen {
+              private static Path folder;
+              private int page = 0;
+
+              PickScreen() { super(Component.literal("Выбор картинки")); }
+
+              private void button(String label, int y, Runnable action) {
+                  addRenderableWidget(net.minecraft.client.gui.components.Button.builder(Component.literal(label), b -> action.run())
+                          .bounds(width / 2 - 120, y, 240, 18).build());
+              }
+
+              @Override
+              protected void init() {
+                  if (folder == null) {
+                      for (String p : new String[]{"/storage/emulated/0/Download", "/sdcard/Download", System.getProperty("user.home")}) {
+                          folder = Path.of(p);
+                          if (Files.isDirectory(folder)) break;
+                      }
+                  }
+                  List<Path> list = new ArrayList<>();
+                  try (var files = Files.list(folder)) {
+                      files.filter(p -> !p.getFileName().toString().startsWith("."))
+                              .filter(p -> Files.isDirectory(p) || p.getFileName().toString().toLowerCase().matches(".*\\.(png|jpe?g)"))
+                              .sorted().forEach(list::add);
+                  } catch (IOException | SecurityException ignored) {
+                  }
+                  int rows = Math.max(1, (height - 90) / 20);
+                  page = Math.max(0, Math.min(page, (list.size() - 1) / rows));
+                  button(".. (назад в папку выше)", 24, () -> {
+                      if (folder.getParent() != null) folder = folder.getParent();
+                      page = 0;
+                      rebuildWidgets();
+                  });
+                  for (int i = 0; i < rows && page * rows + i < list.size(); i++) {
+                      Path p = list.get(page * rows + i);
+                      boolean dir = Files.isDirectory(p);
+                      button((dir ? "[Папка] " : "") + p.getFileName(), 44 + i * 20, () -> {
+                          if (dir) {
+                              folder = p;
+                              page = 0;
+                              rebuildWidgets();
+                              return;
+                          }
+                          try {
+                              Path target = minecraft.gameDirectory.toPath().resolve("helpermod").resolve("backgrounds");
+                              Files.createDirectories(target);
+                              Files.copy(p, target.resolve(p.getFileName()), StandardCopyOption.REPLACE_EXISTING);
+                              MenuScreen.pending = p.getFileName().toString();
+                              minecraft.setScreen(new MenuScreen());
+                          } catch (IOException e) {
+                              rebuildWidgets();
+                          }
+                      });
+                  }
+                  int y = height - 24;
+                  String[] names = {"<", "Отмена", ">"};
+                  for (int i = 0; i < 3; i++) {
+                      int step = i - 1;
+                      addRenderableWidget(net.minecraft.client.gui.components.Button.builder(Component.literal(names[i]), b -> {
+                          if (step == 0) minecraft.setScreen(new MenuScreen());
+                          else { page += step; rebuildWidgets(); }
+                      }).bounds(width / 2 - 120 + i * 81, y, 78, 18).build());
+                  }
+              }
+
+              @Override
+              public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+                  super.render(g, mouseX, mouseY, partialTick);
+                  g.drawCenteredString(font, folder.toString(), width / 2, 10, 0xFFFFFFFF);
               }
 
               @Override
@@ -800,6 +905,40 @@ jobs:
 
               private static final boolean[] made = new boolean[3];
 
+              // лёгкая зернистость и плавные переходы света, чтобы поверхность не была плоской
+              private static int grain(int color, int x, int y) {
+                  float k = 0.82f + 0.12f * Mth.sin(x * 0.8f) * Mth.sin(y * 0.5f) + ((x * 31 + y * 17) % 7) * 0.02f;
+                  int out = 0xFF000000;
+                  for (int shift = 0; shift < 24; shift += 8) {
+                      out |= Math.min(255, (int) ((color >>> shift & 255) * k)) << shift;
+                  }
+                  return out;
+              }
+
+              // затеняет каждую грань в зависимости от того, куда она повёрнута
+              private static class Shade implements VertexConsumer {
+                  private final VertexConsumer out;
+                  Shade(VertexConsumer out) { this.out = out; }
+                  @Override
+                  public VertexConsumer addVertex(float x, float y, float z) { out.addVertex(x, y, z); return this; }
+                  @Override
+                  public VertexConsumer setColor(int r, int g, int b, int a) { return this; }
+                  @Override
+                  public VertexConsumer setUv(float u, float v) { out.setUv(u, v); return this; }
+                  @Override
+                  public VertexConsumer setUv1(int u, int v) { out.setUv1(u, v); return this; }
+                  @Override
+                  public VertexConsumer setUv2(int u, int v) { out.setUv2(u, v); return this; }
+                  @Override
+                  public VertexConsumer setNormal(float x, float y, float z) {
+                      float light = Math.max(0, x * -0.4f + y * 0.75f + z * 0.53f);
+                      int c = (int) (255 * Math.min(1, 0.35f + 0.75f * light));
+                      out.setColor(c, c, c, 255);
+                      out.setNormal(x, y, z);
+                      return this;
+                  }
+              }
+
               private static void textures() {
                   if (made[style]) return;
                   made[style] = true;
@@ -808,7 +947,9 @@ jobs:
                       Random random = new Random(name.equals("base") ? 7 : 11);
                       for (int x = 0; x < 64; x++) {
                           for (int y = 0; y < 64; y++) {
-                              image.setPixelRGBA(x, y, pixel(x, y, name.equals("glow"), random));
+                              int color = pixel(x, y, name.equals("glow"), random);
+                              if (name.equals("base")) color = grain(color, x, y);
+                              image.setPixelRGBA(x, y, color);
                           }
                       }
                       Minecraft.getInstance().getTextureManager().register(id(name), new DynamicTexture(image));
@@ -926,9 +1067,14 @@ jobs:
                   arm.xRot = 0;
 
                   var buffers = event.getMultiBufferSource();
-                  arm.render(pose, buffers.getBuffer(RenderType.entitySolid(id("base"))), 0xF000F0, OverlayTexture.NO_OVERLAY);
+                  arm.render(pose, new Shade(buffers.getBuffer(RenderType.entitySolid(id("base")))), 0xF000F0, OverlayTexture.NO_OVERLAY);
                   float time = (System.currentTimeMillis() % 20000) / 20000f;
                   arm.render(pose, buffers.getBuffer(RenderType.energySwirl(id("glow"), style == 2 ? 0 : time, style == 2 ? 1 - time : time)), 0xF000F0, OverlayTexture.NO_OVERLAY);
+                  // внешний светящийся объём вокруг руки
+                  arm.xScale = arm.zScale = 1.18f;
+                  arm.yScale = 1.04f;
+                  arm.render(pose, buffers.getBuffer(RenderType.energySwirl(id("glow"), 1 - time, time)), 0xF000F0, OverlayTexture.NO_OVERLAY);
+                  arm.xScale = arm.yScale = arm.zScale = 1;
                   pose.popPose();
               }
           }
@@ -1686,36 +1832,4 @@ jobs:
                       mc.gameMode.attack(player, attackTarget);
                       player.swing(InteractionHand.MAIN_HAND);
                   }
-              }
-          }
-          EOF
-          mkdir -p src/main/resources/assets/minecraft/textures/gui/sprites/hud
-          echo iVBORw0KGgoAAAANSUhEUgAAAA8AAAAPCAYAAAA71pVKAAAAEUlEQVR4nGNgGAWjYBQMIgAAA5MAAZrvkucAAAAASUVORK5CYII= | base64 -d > src/main/resources/assets/minecraft/textures/gui/sprites/hud/crosshair.png
-          F=src/main/resources/assets/helpermod/font
-          mkdir -p $F
-          G=https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317
-          curl -fsSL --retry 3 -o $F/russo.ttf $G/ofl/russoone/RussoOne-Regular.ttf
-          echo '{"providers":[{"type":"ttf","file":"helpermod:russo.ttf","size":9,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/russo.json
-          curl -fsSL --retry 3 -o $F/pixel.ttf $G/ofl/pressstart2p/PressStart2P-Regular.ttf
-          echo '{"providers":[{"type":"ttf","file":"helpermod:pixel.ttf","size":6,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/pixel.json
-          curl -fsSL --retry 3 -o $F/pacifico.ttf $G/ofl/pacifico/Pacifico-Regular.ttf
-          echo '{"providers":[{"type":"ttf","file":"helpermod:pacifico.ttf","size":9,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/pacifico.json
-          curl -fsSL --retry 3 -o $F/lobster.ttf $G/ofl/lobster/Lobster-Regular.ttf
-          echo '{"providers":[{"type":"ttf","file":"helpermod:lobster.ttf","size":10,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/lobster.json
-          curl -fsSL --retry 3 -o $F/caveat.ttf $G/ofl/caveat/Caveat%5Bwght%5D.ttf
-          echo '{"providers":[{"type":"ttf","file":"helpermod:caveat.ttf","size":11,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/caveat.json
-          curl -fsSL --retry 3 -o $F/comfortaa.ttf $G/ofl/comfortaa/Comfortaa%5Bwght%5D.ttf
-          echo '{"providers":[{"type":"ttf","file":"helpermod:comfortaa.ttf","size":9,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/comfortaa.json
-          curl -fsSL --retry 3 -o $F/neucha.ttf $G/ofl/neucha/Neucha.ttf
-          echo '{"providers":[{"type":"ttf","file":"helpermod:neucha.ttf","size":11,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/neucha.json
-          curl -fsSL --retry 3 -o $F/ptsans.ttf $G/ofl/ptsans/PT_Sans-Web-Regular.ttf
-          echo '{"providers":[{"type":"ttf","file":"helpermod:ptsans.ttf","size":10,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/ptsans.json
-          curl -fsSL --retry 3 -o $F/ubuntu.ttf $G/ufl/ubuntu/Ubuntu-Regular.ttf
-          echo '{"providers":[{"type":"ttf","file":"helpermod:ubuntu.ttf","size":9,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/ubuntu.json
-          curl -fsSL --retry 3 -o $F/oswald.ttf $G/ofl/oswald/Oswald%5Bwght%5D.ttf
-          echo '{"providers":[{"type":"ttf","file":"helpermod:oswald.ttf","size":10,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/oswald.json
-      - run: gradle build
-      - uses: actions/upload-artifact@v4
-        with:
-          name: helpermod
-          path: build/libs/*.jar
+      
