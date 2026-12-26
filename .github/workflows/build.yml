@@ -1832,4 +1832,36 @@ jobs:
                       mc.gameMode.attack(player, attackTarget);
                       player.swing(InteractionHand.MAIN_HAND);
                   }
-      
+              }
+          }
+          EOF
+          mkdir -p src/main/resources/assets/minecraft/textures/gui/sprites/hud
+          echo iVBORw0KGgoAAAANSUhEUgAAAA8AAAAPCAYAAAA71pVKAAAAEUlEQVR4nGNgGAWjYBQMIgAAA5MAAZrvkucAAAAASUVORK5CYII= | base64 -d > src/main/resources/assets/minecraft/textures/gui/sprites/hud/crosshair.png
+          F=src/main/resources/assets/helpermod/font
+          mkdir -p $F
+          G=https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317
+          curl -fsSL --retry 3 -o $F/russo.ttf $G/ofl/russoone/RussoOne-Regular.ttf
+          echo '{"providers":[{"type":"ttf","file":"helpermod:russo.ttf","size":9,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/russo.json
+          curl -fsSL --retry 3 -o $F/pixel.ttf $G/ofl/pressstart2p/PressStart2P-Regular.ttf
+          echo '{"providers":[{"type":"ttf","file":"helpermod:pixel.ttf","size":6,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/pixel.json
+          curl -fsSL --retry 3 -o $F/pacifico.ttf $G/ofl/pacifico/Pacifico-Regular.ttf
+          echo '{"providers":[{"type":"ttf","file":"helpermod:pacifico.ttf","size":9,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/pacifico.json
+          curl -fsSL --retry 3 -o $F/lobster.ttf $G/ofl/lobster/Lobster-Regular.ttf
+          echo '{"providers":[{"type":"ttf","file":"helpermod:lobster.ttf","size":10,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/lobster.json
+          curl -fsSL --retry 3 -o $F/caveat.ttf $G/ofl/caveat/Caveat%5Bwght%5D.ttf
+          echo '{"providers":[{"type":"ttf","file":"helpermod:caveat.ttf","size":11,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/caveat.json
+          curl -fsSL --retry 3 -o $F/comfortaa.ttf $G/ofl/comfortaa/Comfortaa%5Bwght%5D.ttf
+          echo '{"providers":[{"type":"ttf","file":"helpermod:comfortaa.ttf","size":9,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/comfortaa.json
+          curl -fsSL --retry 3 -o $F/neucha.ttf $G/ofl/neucha/Neucha.ttf
+          echo '{"providers":[{"type":"ttf","file":"helpermod:neucha.ttf","size":11,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/neucha.json
+          curl -fsSL --retry 3 -o $F/ptsans.ttf $G/ofl/ptsans/PT_Sans-Web-Regular.ttf
+          echo '{"providers":[{"type":"ttf","file":"helpermod:ptsans.ttf","size":10,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/ptsans.json
+          curl -fsSL --retry 3 -o $F/ubuntu.ttf $G/ufl/ubuntu/Ubuntu-Regular.ttf
+          echo '{"providers":[{"type":"ttf","file":"helpermod:ubuntu.ttf","size":9,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/ubuntu.json
+          curl -fsSL --retry 3 -o $F/oswald.ttf $G/ofl/oswald/Oswald%5Bwght%5D.ttf
+          echo '{"providers":[{"type":"ttf","file":"helpermod:oswald.ttf","size":10,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/oswald.json
+      - run: gradle build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: helpermod
+          path: build/libs/*.jar
