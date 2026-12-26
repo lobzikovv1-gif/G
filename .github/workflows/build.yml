@@ -27,7 +27,7 @@ jobs:
           mkdir -p "$(dirname build.gradle)"
           cat > build.gradle <<'EOF'
           plugins { id 'net.minecraftforge.gradle' version '[6.0.24,6.2)' }
-          version = '1.8.0'
+          version = '1.9.0'
           java.toolchain.languageVersion = JavaLanguageVersion.of(21)
           minecraft { mappings channel: 'official', version: '1.21' }
           dependencies { minecraft 'net.minecraftforge:forge:1.21-51.0.33' }
@@ -45,7 +45,7 @@ jobs:
           license="MIT"
           [[mods]]
           modId="helpermod"
-          version="1.8.0"
+          version="1.9.0"
           displayName="Helper Menu"
           EOF
           mkdir -p "$(dirname src/main/resources/pack.mcmeta)"
@@ -157,18 +157,19 @@ jobs:
                       toggle(1, "No Fire", () -> Extras.noFire, () -> Extras.noFire = !Extras.noFire);
                       toggle(2, "Авто-броня", () -> Extras.autoArmor, () -> Extras.autoArmor = !Extras.autoArmor);
                       button(width / 2 - 100, row(3), 200, "Настройка брони", () -> minecraft.setScreen(new ArmorScreen()));
-                  } else {
+                  } else if (page == 3) {
                       button(width / 2 - 100, row(0), 200, "Настроить авто", () -> minecraft.setScreen(new AutoScreen()));
                       button(width / 2 - 100, row(1), 200, "Цвет и толщина", () -> minecraft.setScreen(new ColorScreen()));
-                      toggle(2, "KillAura: мобы", () -> Combat.auraMobs, () -> Combat.auraMobs = !Combat.auraMobs);
-                      toggle(3, "KillAura: игроки", () -> Combat.auraPlayers, () -> Combat.auraPlayers = !Combat.auraPlayers);
-                      toggle(4, "Комбат", () -> Combat.combat, () -> Combat.combat = !Combat.combat);
+                      toggle(2, "Килл-аура (мобы)", () -> Combat.aura, () -> Combat.aura = !Combat.aura);
+                      toggle(3, "Комбат", () -> Combat.combat, () -> Combat.combat = !Combat.combat);
+                  } else {
+                      toggle(0, "Наведение головы (игроки)", () -> PlayerAim.enabled, () -> PlayerAim.enabled = !PlayerAim.enabled);
                   }
-                  button(width / 2 - 100, row(page == 3 ? 5 : 4), 98, "Стр. " + (page + 1) + "/4 >", () -> {
-                      page = (page + 1) % 4;
+                  button(width / 2 - 100, row(4), 98, "Стр. " + (page + 1) + "/5 >", () -> {
+                      page = (page + 1) % 5;
                       rebuildWidgets();
                   });
-                  button(width / 2 + 2, row(page == 3 ? 5 : 4), 98, "Закрыть", this::onClose);
+                  button(width / 2 + 2, row(4), 98, "Закрыть", this::onClose);
               }
 
               private int row(int i) {
@@ -983,7 +984,6 @@ jobs:
           import net.minecraft.world.InteractionHand;
           import net.minecraft.world.entity.LivingEntity;
           import net.minecraft.world.entity.monster.Enemy;
-          import net.minecraft.world.entity.player.Player;
           import net.minecraftforge.api.distmarker.Dist;
           import net.minecraftforge.event.TickEvent;
           import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -991,54 +991,117 @@ jobs:
 
           @Mod.EventBusSubscriber(modid = "helpermod", value = Dist.CLIENT)
           public class Combat {
-              static boolean auraMobs = false;
-              static boolean auraPlayers = false;
+              static boolean aura = false;
               static boolean combat = false;
+              static boolean aim = false;
               private static final String[] WEAPONS = {"netherite_sword", "diamond_sword", "netherite_axe", "diamond_axe",
                       "iron_sword", "iron_axe", "stone_sword", "golden_sword", "wooden_sword"};
-              private static int attackDelay = 0;
 
               @SubscribeEvent
               public static void onTick(TickEvent.ClientTickEvent event) {
-                  if (event.phase != TickEvent.Phase.END || (!auraMobs && !auraPlayers && !combat)) return;
+                  if (event.phase != TickEvent.Phase.END || (!aura && !combat && !aim)) return;
                   var mc = Minecraft.getInstance();
                   var player = mc.player;
-                  if (player == null || mc.level == null || mc.gameMode == null || mc.screen != null
-                          || player.isSpectator() || !player.isAlive() || player.isUsingItem()) return;
+                  if (player == null || mc.level == null || mc.screen != null || player.isSpectator()
+                          || !player.isAlive() || player.isUsingItem()) return;
 
+                  LivingEntity target = null;
+                  float nearest = 5;
+                  for (var e : mc.level.entitiesForRendering()) {
+                      if (e instanceof LivingEntity l && e instanceof Enemy && l.isAlive()
+                              && player.distanceTo(e) < nearest && player.hasLineOfSight(e)) {
+                          target = l;
+                          nearest = player.distanceTo(e);
+                      }
+                  }
+                  if (target == null) return;
+
+                  // плавное наведение на голову моба, бьёт игрок сам
+                  if (aim) {
+                      var d = target.getEyePosition().subtract(player.getEyePosition());
+                      float yaw = (float) Math.toDegrees(Math.atan2(d.z, d.x)) - 90;
+                      float pitch = (float) -Math.toDegrees(Math.atan2(d.y, Math.sqrt(d.x * d.x + d.z * d.z)));
+                      player.setYRot(player.getYRot() + net.minecraft.util.Mth.wrapDegrees(yaw - player.getYRot()) * 0.3f);
+                      player.setXRot(player.getXRot() + (pitch - player.getXRot()) * 0.3f);
+                  }
+
+                  // комбат: берём лучшее оружие из панели
                   if (combat) {
                       int best = WEAPONS.length, slot = -1;
                       for (int i = 0; i < 9; i++) {
                           String id = BuiltInRegistries.ITEM.getKey(player.getInventory().getItem(i).getItem()).getPath();
                           for (int w = 0; w < best; w++) {
-                              if (WEAPONS[w].equals(id)) { best = w; slot = i; }
+                              if (WEAPONS[w].equals(id)) {
+                                  best = w;
+                                  slot = i;
+                              }
                           }
                       }
                       if (slot >= 0) player.getInventory().selected = slot;
                   }
 
-                  if (attackDelay > 0) { attackDelay--; return; }
-                  LivingEntity target = null;
-                  double nearest = 3.5D;
-                  for (var entity : mc.level.entitiesForRendering()) {
-                      if (!(entity instanceof LivingEntity living) || living == player || !living.isAlive()
-                              || living.isSpectator() || !player.hasLineOfSight(living)) continue;
-                      boolean isPlayer = living instanceof Player;
-                      boolean isMob = living instanceof Enemy;
-                      if ((isPlayer && !auraPlayers) || (!isPlayer && (!isMob || !auraMobs))) continue;
-                      double distance = player.distanceTo(living);
-                      if (distance < nearest) { nearest = distance; target = living; }
-                  }
-                  if (target != null && player.getAttackStrengthScale(0.0F) >= 1.0F) {
+                  if (aura && nearest <= 3.5f && player.getAttackStrengthScale(0) >= 1) {
                       mc.gameMode.attack(player, target);
                       player.swing(InteractionHand.MAIN_HAND);
-                      attackDelay = 1;
                   }
               }
           }
           EOF
           mkdir -p src/main/resources/assets/minecraft/textures/gui/sprites/hud
           echo iVBORw0KGgoAAAANSUhEUgAAAA8AAAAPCAYAAAA71pVKAAAAEUlEQVR4nGNgGAWjYBQMIgAAA5MAAZrvkucAAAAASUVORK5CYII= | base64 -d > src/main/resources/assets/minecraft/textures/gui/sprites/hud/crosshair.png
+      - name: add player head aim
+        run: |
+          mkdir -p "$(dirname src/main/java/com/example/helper/PlayerAim.java)"
+          cat > src/main/java/com/example/helper/PlayerAim.java <<'EOF'
+          package com.example.helper;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.world.entity.player.Player;
+          import net.minecraftforge.api.distmarker.Dist;
+          import net.minecraftforge.event.TickEvent;
+          import net.minecraftforge.eventbus.api.SubscribeEvent;
+          import net.minecraftforge.fml.common.Mod;
+
+          @Mod.EventBusSubscriber(modid = "helpermod", value = Dist.CLIENT)
+          public class PlayerAim {
+              static boolean enabled = false;
+
+              @SubscribeEvent
+              public static void onTick(TickEvent.ClientTickEvent event) {
+                  if (event.phase != TickEvent.Phase.END || !enabled) return;
+
+                  Minecraft mc = Minecraft.getInstance();
+                  Player player = mc.player;
+                  if (player == null || mc.level == null || mc.screen != null
+                          || player.isSpectator() || !player.isAlive()) return;
+
+                  Player target = null;
+                  double nearest = 5.0D;
+
+                  for (Player candidate : mc.level.players()) {
+                      if (candidate == player || !candidate.isAlive() || candidate.isSpectator()
+                              || !player.hasLineOfSight(candidate)) continue;
+
+                      double distance = player.distanceTo(candidate);
+                      if (distance < nearest) {
+                          nearest = distance;
+                          target = candidate;
+                      }
+                  }
+
+                  if (target == null) return;
+
+                  var direction = target.getEyePosition().subtract(player.getEyePosition());
+                  float yaw = (float) Math.toDegrees(Math.atan2(direction.z, direction.x)) - 90.0F;
+                  float pitch = (float) -Math.toDegrees(Math.atan2(direction.y,
+                          Math.sqrt(direction.x * direction.x + direction.z * direction.z)));
+
+                  player.setYRot(player.getYRot()
+                          + net.minecraft.util.Mth.wrapDegrees(yaw - player.getYRot()) * 0.3F);
+                  player.setXRot(player.getXRot() + (pitch - player.getXRot()) * 0.3F);
+              }
+          }
+          EOF
       - run: gradle build
       - uses: actions/upload-artifact@v4
         with:
