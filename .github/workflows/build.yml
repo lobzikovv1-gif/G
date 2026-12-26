@@ -27,7 +27,7 @@ jobs:
           mkdir -p "$(dirname build.gradle)"
           cat > build.gradle <<'EOF'
           plugins { id 'net.minecraftforge.gradle' version '[6.0.24,6.2)' }
-          version = '1.4.0'
+          version = '1.6.0'
           java.toolchain.languageVersion = JavaLanguageVersion.of(21)
           minecraft { mappings channel: 'official', version: '1.21' }
           dependencies { minecraft 'net.minecraftforge:forge:1.21-51.0.33' }
@@ -45,7 +45,7 @@ jobs:
           license="MIT"
           [[mods]]
           modId="helpermod"
-          version="1.4.0"
+          version="1.6.0"
           displayName="Helper Menu"
           EOF
           mkdir -p "$(dirname src/main/resources/pack.mcmeta)"
@@ -148,15 +148,20 @@ jobs:
                       toggle(2, "Подсветка руд", () -> OreRender.enabled, () -> OreRender.enabled = !OreRender.enabled);
                       toggle(3, "Подсветка игроков", () -> OreRender.players, () -> OreRender.players = !OreRender.players);
                   } else if (page == 1) {
-                      toggle(0, "Подсветка скелетов", () -> OreRender.skeletons, () -> OreRender.skeletons = !OreRender.skeletons);
+                      toggle(0, "Скелет игроков", () -> OreRender.skeletons, () -> OreRender.skeletons = !OreRender.skeletons);
                       button(width / 2 - 100, row(1), 200, "Настройка рук", () -> minecraft.setScreen(new HandScreen()));
                       button(width / 2 - 100, row(2), 200, "Прицел", () -> minecraft.setScreen(new CrosshairScreen()));
                       toggle(3, "Показ урона", () -> Hud.damage, () -> Hud.damage = !Hud.damage);
-                  } else {
+                  } else if (page == 2) {
                       toggle(0, "Прочность", () -> Hud.durability, () -> Hud.durability = !Hud.durability);
+                      toggle(1, "No Fire", () -> Extras.noFire, () -> Extras.noFire = !Extras.noFire);
+                      toggle(2, "Авто-броня", () -> Extras.autoArmor, () -> Extras.autoArmor = !Extras.autoArmor);
+                      button(width / 2 - 100, row(3), 200, "Настройка брони", () -> minecraft.setScreen(new ArmorScreen()));
+                  } else {
+                      button(width / 2 - 100, row(0), 200, "Настроить авто", () -> minecraft.setScreen(new AutoScreen()));
                   }
-                  button(width / 2 - 100, row(4), 98, "Стр. " + (page + 1) + "/3 >", () -> {
-                      page = (page + 1) % 3;
+                  button(width / 2 - 100, row(4), 98, "Стр. " + (page + 1) + "/4 >", () -> {
+                      page = (page + 1) % 4;
                       rebuildWidgets();
                   });
                   button(width / 2 + 2, row(4), 98, "Закрыть", this::onClose);
@@ -225,6 +230,33 @@ jobs:
                   return -1;
               }
 
+              private static void stickman(BufferBuilder b, net.minecraft.world.entity.player.Player p, double cx, double cy, double cz) {
+                  var pos = p.position();
+                  float x = (float) (pos.x - cx), y = (float) (pos.y - cy), z = (float) (pos.z - cz);
+                  double yaw = Math.toRadians(p.yBodyRot);
+                  float rx = (float) Math.cos(yaw), rz = (float) Math.sin(yaw);
+                  float h = p.isCrouching() ? 0.83f : 1f;
+                  // пары точек: {вбок, высота, вбок, высота}
+                  float[][] bones = {
+                      {0, 0.75f, 0, 1.4f}, {-0.3f, 1.35f, 0.3f, 1.35f}, {-0.3f, 1.35f, -0.38f, 0.75f}, {0.3f, 1.35f, 0.38f, 0.75f},
+                      {-0.15f, 0.75f, 0.15f, 0.75f}, {-0.15f, 0.75f, -0.15f, 0}, {0.15f, 0.75f, 0.15f, 0}
+                  };
+                  for (float[] l : bones) {
+                      line(b, x + rx * l[0], y + h * l[1], z + rz * l[0], x + rx * l[2], y + h * l[3], z + rz * l[2]);
+                  }
+                  for (int i = 0; i < 12; i++) {
+                      double a = i * Math.PI / 6, n = (i + 1) * Math.PI / 6;
+                      float a1 = (float) Math.cos(a) * 0.22f, a2 = (float) Math.cos(n) * 0.22f;
+                      line(b, x + rx * a1, y + h * 1.62f + (float) Math.sin(a) * 0.22f, z + rz * a1,
+                              x + rx * a2, y + h * 1.62f + (float) Math.sin(n) * 0.22f, z + rz * a2);
+                  }
+              }
+
+              private static void line(BufferBuilder b, float x1, float y1, float z1, float x2, float y2, float z2) {
+                  b.addVertex(x1, y1, z1).setColor(0xFFFFFFFF);
+                  b.addVertex(x2, y2, z2).setColor(0xFFFFFFFF);
+              }
+
               @SubscribeEvent
               public static void onTick(TickEvent.ClientTickEvent event) {
                   if (event.phase != TickEvent.Phase.END || !enabled || ++timer < 40) return;
@@ -256,9 +288,13 @@ jobs:
                   if (mc.level == null) { stack.popMatrix(); RenderSystem.applyModelViewMatrix(); RenderSystem.enableDepthTest(); return; }
                   int count = enabled ? ores.size() : 0;
                   for (var e : mc.level.entitiesForRendering()) {
+                      if (skeletons && e instanceof net.minecraft.world.entity.player.Player pl && !pl.isSpectator()
+                              && (pl != mc.player || !mc.options.getCameraType().isFirstPerson())) {
+                          stickman(b, pl, cam.x, cam.y, cam.z);
+                          count++;
+                      }
                       int col = -1;
                       if (players && e instanceof net.minecraft.world.entity.player.Player && e != mc.player && !e.isSpectator()) col = 0xFF33FF;
-                      if (skeletons && e instanceof net.minecraft.world.entity.monster.AbstractSkeleton) col = 0xFFFFFF;
                       if (col < 0) continue;
                       var box = e.getBoundingBox();
                       float[] xs = {(float) (box.minX - cam.x), (float) (box.maxX - cam.x)};
@@ -409,8 +445,6 @@ jobs:
           import net.minecraftforge.fml.common.Mod;
           import java.io.File;
           import java.io.FileInputStream;
-          import java.util.ArrayList;
-          import java.util.List;
 
           @Mod.EventBusSubscriber(modid = "helpermod", value = Dist.CLIENT)
           public class Crosshair {
@@ -418,23 +452,10 @@ jobs:
               static int style = 0;
               static int size = 9;
               static String fileName = "нет файла";
-              private static int fileIndex = -1;
               private static ResourceLocation texture;
 
-              static void nextFile() {
+              static void load(File file) {
                   var mc = Minecraft.getInstance();
-                  new File(mc.gameDirectory, "crosshair").mkdirs();
-                  List<File> found = new ArrayList<>();
-                  for (String dir : new String[] {"crosshair", "mods"}) {
-                      File[] list = new File(mc.gameDirectory, dir).listFiles((d, n) -> n.toLowerCase().endsWith(".png"));
-                      if (list != null) found.addAll(List.of(list));
-                  }
-                  if (found.isEmpty()) {
-                      fileName = "PNG не найдены";
-                      return;
-                  }
-                  fileIndex = (fileIndex + 1) % found.size();
-                  File file = found.get(fileIndex);
                   try (var in = new FileInputStream(file)) {
                       texture = mc.getTextureManager().register("helpermod_cross", new DynamicTexture(NativeImage.read(in)));
                       fileName = file.getName();
@@ -525,8 +546,7 @@ jobs:
                       }
                   });
                   addRenderableWidget(Button.builder(Component.literal("PNG: " + Crosshair.fileName), b -> {
-                      Crosshair.nextFile();
-                      rebuildWidgets();
+                      minecraft.setScreen(new FileScreen(new java.io.File("/storage/emulated/0/Download")));
                   }).bounds(x, 56, 200, 20).build());
                   addRenderableWidget(Button.builder(Component.literal("Назад"), b -> minecraft.setScreen(new MenuScreen()))
                           .bounds(x, 79, 200, 20).build());
@@ -632,6 +652,274 @@ jobs:
                   g.renderItem(s, 4, y);
                   g.drawString(Minecraft.getInstance().font, left + "/" + s.getMaxDamage(), 24, y + 4, color);
                   return y + 18;
+              }
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/FileScreen.java)"
+          cat > src/main/java/com/example/helper/FileScreen.java <<'EOF'
+          package com.example.helper;
+
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.network.chat.Component;
+          import java.io.File;
+          import java.util.Arrays;
+
+          public class FileScreen extends Screen {
+              private final File dir;
+              private int page = 0;
+
+              public FileScreen(File dir) {
+                  super(Component.literal("Файлы"));
+                  this.dir = dir;
+              }
+
+              @Override
+              protected void init() {
+                  File[] list = dir.listFiles(f -> !f.getName().startsWith(".")
+                          && (f.isDirectory() || f.getName().toLowerCase().endsWith(".png")));
+                  if (list == null) list = new File[0];
+                  Arrays.sort(list);
+                  int pages = Math.max(1, (list.length + 3) / 4);
+                  int x = width / 2 - 100;
+                  for (int i = 0; i < 4 && page * 4 + i < list.length; i++) {
+                      File f = list[page * 4 + i];
+                      add(x, 10 + i * 23, 200, (f.isDirectory() ? "[Папка] " : "") + f.getName(), () -> {
+                          if (f.isDirectory()) {
+                              minecraft.setScreen(new FileScreen(f));
+                          } else {
+                              Crosshair.load(f);
+                              minecraft.setScreen(new CrosshairScreen());
+                          }
+                      });
+                  }
+                  add(x, 108, 98, "Вверх", () -> {
+                      if (dir.getParentFile() != null) minecraft.setScreen(new FileScreen(dir.getParentFile()));
+                  });
+                  add(x + 102, 108, 98, "Ещё " + (page + 1) + "/" + pages, () -> {
+                      page = (page + 1) % pages;
+                      rebuildWidgets();
+                  });
+                  add(x, 131, 200, "Назад", () -> minecraft.setScreen(new CrosshairScreen()));
+              }
+
+              private void add(int x, int y, int w, String text, Runnable r) {
+                  addRenderableWidget(Button.builder(Component.literal(text), b -> r.run()).bounds(x, y, w, 20).build());
+              }
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/Extras.java)"
+          cat > src/main/java/com/example/helper/Extras.java <<'EOF'
+          package com.example.helper;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.core.registries.BuiltInRegistries;
+          import net.minecraft.world.inventory.ClickType;
+          import net.minecraft.world.item.ItemStack;
+          import net.minecraft.world.item.Items;
+          import net.minecraftforge.api.distmarker.Dist;
+          import net.minecraftforge.client.event.RenderBlockScreenEffectEvent;
+          import net.minecraftforge.event.TickEvent;
+          import net.minecraftforge.eventbus.api.SubscribeEvent;
+          import net.minecraftforge.fml.common.Mod;
+
+          @Mod.EventBusSubscriber(modid = "helpermod", value = Dist.CLIENT)
+          public class Extras {
+              static boolean noFire = false;
+              static boolean autoArmor = false;
+              static final String[] PARTS = {"helmet", "chestplate", "leggings", "boots"};
+              static final String[] NAMES = {"Шлем", "Нагрудник", "Поножи", "Ботинки"};
+              static final String[] MATS = {"netherite", "diamond", "iron", "chainmail", "golden", "leather"};
+              static final String[] MAT_NAMES = {"Выкл", "Лучшая", "Незерит", "Алмаз", "Железо", "Кольчуга", "Золото", "Кожа"};
+              static final int[] choice = {1, 1, 1, 1};
+              private static int timer = 0;
+
+              @SubscribeEvent
+              public static void onOverlay(RenderBlockScreenEffectEvent event) {
+                  if (noFire && event.getOverlayType() == RenderBlockScreenEffectEvent.OverlayType.FIRE) event.setCanceled(true);
+              }
+
+              // чем меньше число, тем выше приоритет; 99 = не подходит
+              private static int rank(ItemStack s, int part) {
+                  if (s.isEmpty()) return 99;
+                  String id = BuiltInRegistries.ITEM.getKey(s.getItem()).getPath();
+                  for (int m = 0; m < MATS.length; m++) {
+                      if (id.equals(MATS[m] + "_" + PARTS[part])) {
+                          if (choice[part] == 1) return m;
+                          return m == choice[part] - 2 ? 0 : 99;
+                      }
+                  }
+                  return 99;
+              }
+
+              @SubscribeEvent
+              public static void onTick(TickEvent.ClientTickEvent event) {
+                  if (event.phase != TickEvent.Phase.END || !autoArmor || ++timer < 10) return;
+                  timer = 0;
+                  var mc = Minecraft.getInstance();
+                  var player = mc.player;
+                  if (player == null || player.isSpectator() || player.containerMenu != player.inventoryMenu
+                          || !player.inventoryMenu.getCarried().isEmpty()) return;
+                  for (int part = 0; part < 4; part++) {
+                      if (choice[part] == 0) continue;
+                      ItemStack worn = player.inventoryMenu.getSlot(5 + part).getItem();
+                      if (worn.is(Items.ELYTRA)) continue;
+                      int best = rank(worn, part), from = -1;
+                      for (int slot = 9; slot < 45; slot++) {
+                          int r = rank(player.inventoryMenu.getSlot(slot).getItem(), part);
+                          if (r < best) {
+                              best = r;
+                              from = slot;
+                          }
+                      }
+                      if (from >= 0) {
+                          int id = player.inventoryMenu.containerId;
+                          for (int target : new int[] {from, 5 + part, from}) {
+                              mc.gameMode.handleInventoryMouseClick(id, target, 0, ClickType.PICKUP, player);
+                          }
+                          return;
+                      }
+                  }
+              }
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/ArmorScreen.java)"
+          cat > src/main/java/com/example/helper/ArmorScreen.java <<'EOF'
+          package com.example.helper;
+
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.network.chat.Component;
+
+          public class ArmorScreen extends Screen {
+              public ArmorScreen() {
+                  super(Component.literal("Броня"));
+              }
+
+              @Override
+              protected void init() {
+                  int x = width / 2 - 100;
+                  for (int i = 0; i < 4; i++) {
+                      int part = i;
+                      addRenderableWidget(Button.builder(Component.literal(Extras.NAMES[i] + ": " + Extras.MAT_NAMES[Extras.choice[i]]), b -> {
+                          Extras.choice[part] = (Extras.choice[part] + 1) % Extras.MAT_NAMES.length;
+                          rebuildWidgets();
+                      }).bounds(x, 10 + i * 23, 200, 20).build());
+                  }
+                  addRenderableWidget(Button.builder(Component.literal("Назад"), b -> minecraft.setScreen(new MenuScreen()))
+                          .bounds(x, 108, 200, 20).build());
+              }
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/AutoHand.java)"
+          cat > src/main/java/com/example/helper/AutoHand.java <<'EOF'
+          package com.example.helper;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.core.registries.BuiltInRegistries;
+          import net.minecraft.world.inventory.ClickType;
+          import net.minecraft.world.item.ItemStack;
+          import net.minecraftforge.api.distmarker.Dist;
+          import net.minecraftforge.event.TickEvent;
+          import net.minecraftforge.eventbus.api.SubscribeEvent;
+          import net.minecraftforge.fml.common.Mod;
+
+          @Mod.EventBusSubscriber(modid = "helpermod", value = Dist.CLIENT)
+          public class AutoHand {
+              static final String[] NAMES = {"Выкл", "Яблоко", "Зол. яблоко", "Чар. яблоко", "Хлеб", "Стейк",
+                      "Зол. морковь", "Меч", "Топор", "Кирка", "Лопата", "Лук", "Арбалет", "Трезубец",
+                      "Щит", "Тотем", "Факел", "Эндер-жемчуг"};
+              private static final String[] IDS = {"", "apple", "golden_apple", "enchanted_golden_apple", "bread", "cooked_beef",
+                      "golden_carrot", "_sword", "_axe", "_pickaxe", "_shovel", "bow", "crossbow", "trident",
+                      "shield", "totem_of_undying", "torch", "ender_pearl"};
+              private static final String[] MATS = {"netherite", "diamond", "iron", "stone", "golden", "wooden"};
+              static int right = 0;
+              static int left = 0;
+              static int slot = 0;
+              private static int timer = 0;
+
+              private static int rank(ItemStack s, int choice) {
+                  if (s.isEmpty()) return 99;
+                  String id = BuiltInRegistries.ITEM.getKey(s.getItem()).getPath();
+                  String want = IDS[choice];
+                  if (!want.startsWith("_")) return id.equals(want) ? 0 : 99;
+                  for (int m = 0; m < MATS.length; m++) {
+                      if (id.equals(MATS[m] + want)) return m;
+                  }
+                  return 99;
+              }
+
+              // target: номер слота меню, button: куда менять (0-8 панель, 40 левая рука)
+              private static boolean put(Minecraft mc, int choice, int target, int button) {
+                  var menu = mc.player.inventoryMenu;
+                  if (choice == 0 || rank(menu.getSlot(target).getItem(), choice) < 99) return false;
+                  int best = 99, from = -1;
+                  for (int i = 9; i < 45; i++) {
+                      int r = rank(menu.getSlot(i).getItem(), choice);
+                      if (i != target && r < best) {
+                          best = r;
+                          from = i;
+                      }
+                  }
+                  if (from < 0) return false;
+                  mc.gameMode.handleInventoryMouseClick(menu.containerId, from, button, ClickType.SWAP, mc.player);
+                  return true;
+              }
+
+              @SubscribeEvent
+              public static void onTick(TickEvent.ClientTickEvent event) {
+                  if (event.phase != TickEvent.Phase.END || ++timer < 10) return;
+                  timer = 0;
+                  var mc = Minecraft.getInstance();
+                  var player = mc.player;
+                  if (player == null || player.isSpectator() || player.containerMenu != player.inventoryMenu
+                          || !player.inventoryMenu.getCarried().isEmpty()) return;
+                  if (put(mc, right, 36 + slot, slot)) return;
+                  if (!ClientEvents.autoTotem) put(mc, left, 45, 40);
+              }
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/AutoScreen.java)"
+          cat > src/main/java/com/example/helper/AutoScreen.java <<'EOF'
+          package com.example.helper;
+
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.network.chat.Component;
+
+          public class AutoScreen extends Screen {
+              private boolean leftHand = false;
+
+              public AutoScreen() {
+                  super(Component.literal("Настроить авто"));
+              }
+
+              @Override
+              protected void init() {
+                  int x = width / 2 - 150;
+                  int current = leftHand ? AutoHand.left : AutoHand.right;
+                  for (int i = 0; i < AutoHand.NAMES.length; i++) {
+                      int item = i;
+                      String text = (i == current ? "> " : "") + AutoHand.NAMES[i];
+                      add(x + i % 3 * 101, 8 + i / 3 * 22, 98, text, () -> {
+                          if (leftHand) {
+                              AutoHand.left = item;
+                          } else {
+                              AutoHand.right = item;
+                              AutoHand.slot = minecraft.player.getInventory().selected;
+                          }
+                          rebuildWidgets();
+                      });
+                  }
+                  add(x, 144, 149, leftHand ? "Рука: левая" : "Рука: правая", () -> {
+                      leftHand = !leftHand;
+                      rebuildWidgets();
+                  });
+                  add(x + 151, 144, 149, "Назад", () -> minecraft.setScreen(new MenuScreen()));
+              }
+
+              private void add(int x, int y, int w, String text, Runnable r) {
+                  addRenderableWidget(Button.builder(Component.literal(text), b -> r.run()).bounds(x, y, w, 20).build());
               }
           }
           EOF
