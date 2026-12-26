@@ -27,7 +27,7 @@ jobs:
           mkdir -p "$(dirname build.gradle)"
           cat > build.gradle <<'EOF'
           plugins { id 'net.minecraftforge.gradle' version '[6.0.24,6.2)' }
-          version = '1.6.0'
+          version = '1.8.0'
           java.toolchain.languageVersion = JavaLanguageVersion.of(21)
           minecraft { mappings channel: 'official', version: '1.21' }
           dependencies { minecraft 'net.minecraftforge:forge:1.21-51.0.33' }
@@ -45,7 +45,7 @@ jobs:
           license="MIT"
           [[mods]]
           modId="helpermod"
-          version="1.6.0"
+          version="1.8.0"
           displayName="Helper Menu"
           EOF
           mkdir -p "$(dirname src/main/resources/pack.mcmeta)"
@@ -159,12 +159,16 @@ jobs:
                       button(width / 2 - 100, row(3), 200, "Настройка брони", () -> minecraft.setScreen(new ArmorScreen()));
                   } else {
                       button(width / 2 - 100, row(0), 200, "Настроить авто", () -> minecraft.setScreen(new AutoScreen()));
+                      button(width / 2 - 100, row(1), 200, "Цвет и толщина", () -> minecraft.setScreen(new ColorScreen()));
+                      toggle(2, "KillAura: мобы", () -> Combat.auraMobs, () -> Combat.auraMobs = !Combat.auraMobs);
+                      toggle(3, "KillAura: игроки", () -> Combat.auraPlayers, () -> Combat.auraPlayers = !Combat.auraPlayers);
+                      toggle(4, "Комбат", () -> Combat.combat, () -> Combat.combat = !Combat.combat);
                   }
-                  button(width / 2 - 100, row(4), 98, "Стр. " + (page + 1) + "/4 >", () -> {
+                  button(width / 2 - 100, row(page == 3 ? 5 : 4), 98, "Стр. " + (page + 1) + "/4 >", () -> {
                       page = (page + 1) % 4;
                       rebuildWidgets();
                   });
-                  button(width / 2 + 2, row(4), 98, "Закрыть", this::onClose);
+                  button(width / 2 + 2, row(page == 3 ? 5 : 4), 98, "Закрыть", this::onClose);
               }
 
               private int row(int i) {
@@ -214,6 +218,13 @@ jobs:
               static boolean enabled = false;
               static boolean players = false;
               static boolean skeletons = false;
+              static final int[] COLORS = {0xFFFFFF, 0xFF0000, 0x00FF00, 0x3366FF, 0xFFFF00, 0x00FFFF, 0xFF33FF, 0xFF8800, 0x000000};
+              static final String[] COLOR_NAMES = {"Белый", "Красный", "Зелёный", "Синий", "Жёлтый", "Голубой", "Розовый", "Оранжевый", "Чёрный"};
+              static int boneColor = 0;
+              static int boxColor = 6;
+              static int width = 1;
+              private static final org.joml.Vector3f up = new org.joml.Vector3f();
+              private static final org.joml.Vector3f side = new org.joml.Vector3f();
               private static final Map<BlockPos, Integer> ores = new HashMap<>();
               private static int timer = 0;
 
@@ -242,19 +253,28 @@ jobs:
                       {-0.15f, 0.75f, 0.15f, 0.75f}, {-0.15f, 0.75f, -0.15f, 0}, {0.15f, 0.75f, 0.15f, 0}
                   };
                   for (float[] l : bones) {
-                      line(b, x + rx * l[0], y + h * l[1], z + rz * l[0], x + rx * l[2], y + h * l[3], z + rz * l[2]);
+                      line(b, x + rx * l[0], y + h * l[1], z + rz * l[0], x + rx * l[2], y + h * l[3], z + rz * l[2], COLORS[boneColor]);
                   }
                   for (int i = 0; i < 12; i++) {
                       double a = i * Math.PI / 6, n = (i + 1) * Math.PI / 6;
                       float a1 = (float) Math.cos(a) * 0.22f, a2 = (float) Math.cos(n) * 0.22f;
                       line(b, x + rx * a1, y + h * 1.62f + (float) Math.sin(a) * 0.22f, z + rz * a1,
-                              x + rx * a2, y + h * 1.62f + (float) Math.sin(n) * 0.22f, z + rz * a2);
+                              x + rx * a2, y + h * 1.62f + (float) Math.sin(n) * 0.22f, z + rz * a2, COLORS[boneColor]);
                   }
               }
 
-              private static void line(BufferBuilder b, float x1, float y1, float z1, float x2, float y2, float z2) {
-                  b.addVertex(x1, y1, z1).setColor(0xFFFFFFFF);
-                  b.addVertex(x2, y2, z2).setColor(0xFFFFFFFF);
+              private static void line(BufferBuilder b, float x1, float y1, float z1, float x2, float y2, float z2, int col) {
+                  // толщина: несколько линий со сдвигом примерно в 1 пиксель
+                  float unit = 1.4f / Minecraft.getInstance().getWindow().getHeight();
+                  float d1 = unit * (float) Math.sqrt(x1 * x1 + y1 * y1 + z1 * z1);
+                  float d2 = unit * (float) Math.sqrt(x2 * x2 + y2 * y2 + z2 * z2);
+                  for (int i = 0; i < width; i++) {
+                      for (org.joml.Vector3f v : new org.joml.Vector3f[] {up, side}) {
+                          b.addVertex(x1 + v.x * d1 * i, y1 + v.y * d1 * i, z1 + v.z * d1 * i).setColor(0xFF000000 | col);
+                          b.addVertex(x2 + v.x * d2 * i, y2 + v.y * d2 * i, z2 + v.z * d2 * i).setColor(0xFF000000 | col);
+                          if (i == 0) break;
+                      }
+                  }
               }
 
               @SubscribeEvent
@@ -276,6 +296,8 @@ jobs:
                   if ((!enabled && !players && !skeletons) || event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) return;
                   var camera = event.getCamera();
                   var cam = camera.getPosition();
+                  camera.rotation().transform(up.set(0, 1, 0));
+                  camera.rotation().transform(side.set(1, 0, 0));
                   var stack = RenderSystem.getModelViewStack();
                   stack.pushMatrix();
                   stack.identity();
@@ -294,7 +316,7 @@ jobs:
                           count++;
                       }
                       int col = -1;
-                      if (players && e instanceof net.minecraft.world.entity.player.Player && e != mc.player && !e.isSpectator()) col = 0xFF33FF;
+                      if (players && e instanceof net.minecraft.world.entity.player.Player && e != mc.player && !e.isSpectator()) col = COLORS[boxColor];
                       if (col < 0) continue;
                       var box = e.getBoundingBox();
                       float[] xs = {(float) (box.minX - cam.x), (float) (box.maxX - cam.x)};
@@ -304,8 +326,7 @@ jobs:
                           for (int bit = 1; bit <= 4; bit *= 2) {
                               if ((i & bit) != 0) continue;
                               int j = i | bit;
-                              b.addVertex(xs[i & 1], ys[i >> 1 & 1], zs[i >> 2 & 1]).setColor(0xFF000000 | col);
-                              b.addVertex(xs[j & 1], ys[j >> 1 & 1], zs[j >> 2 & 1]).setColor(0xFF000000 | col);
+                              line(b, xs[i & 1], ys[i >> 1 & 1], zs[i >> 2 & 1], xs[j & 1], ys[j >> 1 & 1], zs[j >> 2 & 1], col);
                           }
                       }
                       count++;
@@ -316,8 +337,8 @@ jobs:
                           for (int bit = 1; bit <= 4; bit *= 2) {
                               if ((i & bit) != 0) continue;
                               int j = i | bit;
-                              b.addVertex(x + (i & 1), y + (i >> 1 & 1), z + (i >> 2 & 1)).setColor(0xFF000000 | col);
-                              b.addVertex(x + (j & 1), y + (j >> 1 & 1), z + (j >> 2 & 1)).setColor(0xFF000000 | col);
+                              line(b, x + (i & 1), y + (i >> 1 & 1), z + (i >> 2 & 1),
+                                      x + (j & 1), y + (j >> 1 & 1), z + (j >> 2 & 1), col);
                           }
                       }
                   });
@@ -920,6 +941,99 @@ jobs:
 
               private void add(int x, int y, int w, String text, Runnable r) {
                   addRenderableWidget(Button.builder(Component.literal(text), b -> r.run()).bounds(x, y, w, 20).build());
+              }
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/ColorScreen.java)"
+          cat > src/main/java/com/example/helper/ColorScreen.java <<'EOF'
+          package com.example.helper;
+
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.network.chat.Component;
+
+          public class ColorScreen extends Screen {
+              public ColorScreen() {
+                  super(Component.literal("Цвет и толщина"));
+              }
+
+              @Override
+              protected void init() {
+                  int n = OreRender.COLORS.length;
+                  add(0, "Скелет: " + OreRender.COLOR_NAMES[OreRender.boneColor], () -> OreRender.boneColor = (OreRender.boneColor + 1) % n);
+                  add(1, "Обводка: " + OreRender.COLOR_NAMES[OreRender.boxColor], () -> OreRender.boxColor = (OreRender.boxColor + 1) % n);
+                  add(2, "Толщина: " + OreRender.width + " px", () -> OreRender.width = OreRender.width % 3 + 1);
+                  add(3, "Назад", () -> minecraft.setScreen(new MenuScreen()));
+              }
+
+              private void add(int i, String text, Runnable r) {
+                  addRenderableWidget(Button.builder(Component.literal(text), b -> {
+                      r.run();
+                      if (minecraft.screen == this) rebuildWidgets();
+                  }).bounds(width / 2 - 100, 40 + i * 24, 200, 20).build());
+              }
+          }
+          EOF
+          mkdir -p "$(dirname src/main/java/com/example/helper/Combat.java)"
+          cat > src/main/java/com/example/helper/Combat.java <<'EOF'
+          package com.example.helper;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.core.registries.BuiltInRegistries;
+          import net.minecraft.world.InteractionHand;
+          import net.minecraft.world.entity.LivingEntity;
+          import net.minecraft.world.entity.monster.Enemy;
+          import net.minecraft.world.entity.player.Player;
+          import net.minecraftforge.api.distmarker.Dist;
+          import net.minecraftforge.event.TickEvent;
+          import net.minecraftforge.eventbus.api.SubscribeEvent;
+          import net.minecraftforge.fml.common.Mod;
+
+          @Mod.EventBusSubscriber(modid = "helpermod", value = Dist.CLIENT)
+          public class Combat {
+              static boolean auraMobs = false;
+              static boolean auraPlayers = false;
+              static boolean combat = false;
+              private static final String[] WEAPONS = {"netherite_sword", "diamond_sword", "netherite_axe", "diamond_axe",
+                      "iron_sword", "iron_axe", "stone_sword", "golden_sword", "wooden_sword"};
+              private static int attackDelay = 0;
+
+              @SubscribeEvent
+              public static void onTick(TickEvent.ClientTickEvent event) {
+                  if (event.phase != TickEvent.Phase.END || (!auraMobs && !auraPlayers && !combat)) return;
+                  var mc = Minecraft.getInstance();
+                  var player = mc.player;
+                  if (player == null || mc.level == null || mc.gameMode == null || mc.screen != null
+                          || player.isSpectator() || !player.isAlive() || player.isUsingItem()) return;
+
+                  if (combat) {
+                      int best = WEAPONS.length, slot = -1;
+                      for (int i = 0; i < 9; i++) {
+                          String id = BuiltInRegistries.ITEM.getKey(player.getInventory().getItem(i).getItem()).getPath();
+                          for (int w = 0; w < best; w++) {
+                              if (WEAPONS[w].equals(id)) { best = w; slot = i; }
+                          }
+                      }
+                      if (slot >= 0) player.getInventory().selected = slot;
+                  }
+
+                  if (attackDelay > 0) { attackDelay--; return; }
+                  LivingEntity target = null;
+                  double nearest = 3.5D;
+                  for (var entity : mc.level.entitiesForRendering()) {
+                      if (!(entity instanceof LivingEntity living) || living == player || !living.isAlive()
+                              || living.isSpectator() || !player.hasLineOfSight(living)) continue;
+                      boolean isPlayer = living instanceof Player;
+                      boolean isMob = living instanceof Enemy;
+                      if ((isPlayer && !auraPlayers) || (!isPlayer && (!isMob || !auraMobs))) continue;
+                      double distance = player.distanceTo(living);
+                      if (distance < nearest) { nearest = distance; target = living; }
+                  }
+                  if (target != null && player.getAttackStrengthScale(0.0F) >= 1.0F) {
+                      mc.gameMode.attack(player, target);
+                      player.swing(InteractionHand.MAIN_HAND);
+                      attackDelay = 1;
+                  }
               }
           }
           EOF
