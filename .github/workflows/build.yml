@@ -437,20 +437,18 @@ jobs:
                   g.pose().translate(PW / 2f, PH / 2f, 0);
                   g.pose().scale(zoom, zoom, 1);
                   g.pose().translate(-PW / 2f, -PH / 2f, 0);
-                  // мягкая тень
-                  for (int i = 6; i > 0; i -= 2) round(g, -i, -i, PW + i * 2, PH + i * 2, 10 + i, 0x22000000);
 
-                  round(g, 0, 0, PW, PH, 10, 0xF5121119);
+                  round(g, SW - 2, 0, PW - SW + 2, PH, 10, 0xF5121119);
                   if (!bgName.isEmpty()) {
                   float k = Math.max((float) (PW - 8) / bgW, (float) (PH - 8) / bgH);
                   int uw = Math.max(1, (int) ((PW - 8) / k)), vh = Math.max(1, (int) ((PH - 8) / k));
                   g.blit(BG_ID, 4, 4, PW - 8, PH - 8, (bgW - uw) / 2f, (bgH - vh) / 2f, uw, vh, bgW, bgH);
                   g.fill(4, 4, PW - 4, PH - 4, 0x66000000);
               }
-              round(g, 4, 4, SW - 6, PH - 8, 8, 0xFF191721);
-                  round(g, 12, 12, 14, 14, 5, accent());
-                  g.drawCenteredString(font, "H", 19, 15, 0xFFFFFFFF);
-                  text(g, "HELPER", 31, 15, 0xFFF4F1FA, 70, false);
+              round(g, 4, 4, SW - 6, PH - 8, 8, 0x80191721);
+                  com.mojang.blaze3d.systems.RenderSystem.enableBlend();
+                  g.blit(ResourceLocation.fromNamespaceAndPath("helpermod", "textures/logo.png"), 8, 9, 20, 20, 0f, 0f, 96, 96, 96, 96);
+                  text(g, "MinerSoft", 31, 15, 0xFFF4F1FA, 72, false);
                   g.drawString(font, font.plainSubstrByWidth(minecraft.getUser().getName(), SW - 24), 12, 33, 0xFF8C8796, false);
 
                   round(g, 10, Math.round(selectY), SW - 18, 22, 6, 0xFF2B2740);
@@ -870,7 +868,7 @@ jobs:
               static int style = 0; // 0 космос, 1 инь-янь, 2 новый год
 
               private static ResourceLocation id(String name) {
-                  return ResourceLocation.fromNamespaceAndPath("helpermod", name + style);
+                  return ResourceLocation.fromNamespaceAndPath("helpermod", "textures/hand/" + name + style + ".png");
               }
 
               // цвета в порядке ABGR
@@ -1000,8 +998,8 @@ jobs:
                           float k = 0.1f + 0.9f * wave;
                           out.setColor((int) (r * k), (int) (g * k), (int) (b * k), a);
                       } else if (style == 2) {
-                          boolean red = wave > 0.5f;
-                          out.setColor(red ? r : r / 6, red ? g / 6 : g, b / 5, a);
+                          // ледяной голубой перелив
+                          out.setColor((int) (r * (0.4f + 0.55f * wave)), (int) (g * (0.55f + 0.4f * wave)), b, a);
                       } else {
                           out.setColor((int) (r * (0.35f + 0.55f * wave)), (int) (g * (0.45f - 0.2f * wave)), b, a);
                       }
@@ -1036,7 +1034,6 @@ jobs:
                       renderItem(event, player, stack, isRight);
                       return;
                   }
-                  textures();
                   event.setCanceled(true);
 
                   var pose = event.getPoseStack();
@@ -1069,11 +1066,15 @@ jobs:
                   var buffers = event.getMultiBufferSource();
                   arm.render(pose, new Shade(buffers.getBuffer(RenderType.entitySolid(id("base")))), 0xF000F0, OverlayTexture.NO_OVERLAY);
                   float time = (System.currentTimeMillis() % 20000) / 20000f;
-                  arm.render(pose, buffers.getBuffer(RenderType.energySwirl(id("glow"), style == 2 ? 0 : time, style == 2 ? 1 - time : time)), 0xF000F0, OverlayTexture.NO_OVERLAY);
+                  // переливание: узор течёт, а яркость плавно пульсирует
+                  int pulse = 150 + (int) (105 * Mth.sin((System.currentTimeMillis() % 2400) / 2400f * Mth.TWO_PI));
+                  int shine = 0xFF000000 | pulse * 0x010101;
+                  arm.render(pose, buffers.getBuffer(RenderType.energySwirl(id("glow"), style == 2 ? 0 : time, style == 2 ? 1 - time : time)),
+                          0xF000F0, OverlayTexture.NO_OVERLAY, shine);
                   // внешний светящийся объём вокруг руки
                   arm.xScale = arm.zScale = 1.18f;
                   arm.yScale = 1.04f;
-                  arm.render(pose, buffers.getBuffer(RenderType.energySwirl(id("glow"), 1 - time, time)), 0xF000F0, OverlayTexture.NO_OVERLAY);
+                  arm.render(pose, buffers.getBuffer(RenderType.energySwirl(id("glow"), 1 - time, time)), 0xF000F0, OverlayTexture.NO_OVERLAY, shine);
                   arm.xScale = arm.yScale = arm.zScale = 1;
                   pose.popPose();
               }
@@ -1827,41 +1828,4 @@ jobs:
                       float pitch = (float) -Math.toDegrees(Math.atan2(d.y, Math.sqrt(d.x * d.x + d.z * d.z)));
                       player.setYRot(player.getYRot() + net.minecraft.util.Mth.wrapDegrees(yaw - player.getYRot()) * 0.3f);
                       player.setXRot(player.getXRot() + (pitch - player.getXRot()) * 0.3f);
-                  }
-                  if (attackTarget != null && attackNearest <= 3.5f && player.getAttackStrengthScale(0) >= 1) {
-                      mc.gameMode.attack(player, attackTarget);
-                      player.swing(InteractionHand.MAIN_HAND);
-                  }
-              }
-          }
-          EOF
-          mkdir -p src/main/resources/assets/minecraft/textures/gui/sprites/hud
-          echo iVBORw0KGgoAAAANSUhEUgAAAA8AAAAPCAYAAAA71pVKAAAAEUlEQVR4nGNgGAWjYBQMIgAAA5MAAZrvkucAAAAASUVORK5CYII= | base64 -d > src/main/resources/assets/minecraft/textures/gui/sprites/hud/crosshair.png
-          F=src/main/resources/assets/helpermod/font
-          mkdir -p $F
-          G=https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317
-          curl -fsSL --retry 3 -o $F/russo.ttf $G/ofl/russoone/RussoOne-Regular.ttf
-          echo '{"providers":[{"type":"ttf","file":"helpermod:russo.ttf","size":9,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/russo.json
-          curl -fsSL --retry 3 -o $F/pixel.ttf $G/ofl/pressstart2p/PressStart2P-Regular.ttf
-          echo '{"providers":[{"type":"ttf","file":"helpermod:pixel.ttf","size":6,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/pixel.json
-          curl -fsSL --retry 3 -o $F/pacifico.ttf $G/ofl/pacifico/Pacifico-Regular.ttf
-          echo '{"providers":[{"type":"ttf","file":"helpermod:pacifico.ttf","size":9,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/pacifico.json
-          curl -fsSL --retry 3 -o $F/lobster.ttf $G/ofl/lobster/Lobster-Regular.ttf
-          echo '{"providers":[{"type":"ttf","file":"helpermod:lobster.ttf","size":10,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/lobster.json
-          curl -fsSL --retry 3 -o $F/caveat.ttf $G/ofl/caveat/Caveat%5Bwght%5D.ttf
-          echo '{"providers":[{"type":"ttf","file":"helpermod:caveat.ttf","size":11,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/caveat.json
-          curl -fsSL --retry 3 -o $F/comfortaa.ttf $G/ofl/comfortaa/Comfortaa%5Bwght%5D.ttf
-          echo '{"providers":[{"type":"ttf","file":"helpermod:comfortaa.ttf","size":9,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/comfortaa.json
-          curl -fsSL --retry 3 -o $F/neucha.ttf $G/ofl/neucha/Neucha.ttf
-          echo '{"providers":[{"type":"ttf","file":"helpermod:neucha.ttf","size":11,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/neucha.json
-          curl -fsSL --retry 3 -o $F/ptsans.ttf $G/ofl/ptsans/PT_Sans-Web-Regular.ttf
-          echo '{"providers":[{"type":"ttf","file":"helpermod:ptsans.ttf","size":10,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/ptsans.json
-          curl -fsSL --retry 3 -o $F/ubuntu.ttf $G/ufl/ubuntu/Ubuntu-Regular.ttf
-          echo '{"providers":[{"type":"ttf","file":"helpermod:ubuntu.ttf","size":9,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/ubuntu.json
-          curl -fsSL --retry 3 -o $F/oswald.ttf $G/ofl/oswald/Oswald%5Bwght%5D.ttf
-          echo '{"providers":[{"type":"ttf","file":"helpermod:oswald.ttf","size":10,"oversample":4},{"type":"reference","id":"minecraft:default"}]}' > $F/oswald.json
-      - run: gradle build
-      - uses: actions/upload-artifact@v4
-        with:
-          name: helpermod
-          path: build/libs/*.jar
+        
